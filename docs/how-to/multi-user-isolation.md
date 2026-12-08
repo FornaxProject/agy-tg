@@ -12,7 +12,9 @@ description: Provision the unprivileged agy-guest Linux contour with per-guest B
 Run the idempotent installer as `root`:
 
 ```bash
-sudo apt-get install -y acl bubblewrap python3-pil python3-matplotlib python3-openpyxl python3-scipy
+sudo apt-get install -y acl bubblewrap
+# Optional: Python data-science packages if enabling guest sandbox shell
+# sudo apt-get install -y python3-pil python3-matplotlib python3-openpyxl python3-scipy
 sudo bash deploy/guest/install-guest.sh "$USER"
 ```
 

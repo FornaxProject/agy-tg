@@ -73,7 +73,8 @@ uv run agy-tg
 ### 3. Установка как `systemd --user` сервис
 
 ```bash
-install -Dm644 deploy/systemd/agy-tg.service ~/.config/systemd/user/agy-tg.service
+install -d ~/.config/systemd/user
+sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
 systemctl --user daemon-reload
 systemctl --user enable --now agy-tg.service
 journalctl --user -u agy-tg.service -f
@@ -112,7 +113,9 @@ flowchart TD
 Подготовка системного пользователя `agy-guest`, POSIX ACL, строгого `settings.json`, правил `sudoers` без wildcards и mount-namespace изоляции Bubblewrap выполняется одной идемпотентной командой:
 
 ```bash
-sudo apt-get install -y acl bubblewrap python3-pil python3-matplotlib python3-openpyxl python3-scipy
+sudo apt-get install -y acl bubblewrap
+# Опционально: Python-пакеты, если планируете включать гостевой data-science shell
+# sudo apt-get install -y python3-pil python3-matplotlib python3-openpyxl python3-scipy
 sudo bash deploy/guest/install-guest.sh "$USER"
 ```
 
@@ -127,13 +130,14 @@ sudo bash deploy/guest/install-guest.sh "$USER"
 
 ## Потребление ресурсов
 
-Замеры на 4 vCPU x86_64 Linux VM (Xeon AVX2, Python 3.13, `agy` CLI):
+Подтверждено на чистых установках с нуля на **x86_64** (Debian 13 VM, 2–4 vCPU) и **ARM64 (`aarch64`)** (Orange Pi Zero 3, 4 GB RAM, Armbian Debian 13):
 
-| Состояние | Потребление RAM | Примечание |
+| Состояние | Реальное потребление RAM | Примечание |
 | --- | --- | --- |
 | Простой (`agy-tg` + `admin_acp` idle) | **~130 MB** | `guest_acp` выключен (`0 MB`) до первого сообщения гостя |
 | Активный ACP-воркер | **~340 MB** | Жёсткий бюджет 2 воркеров с 3-уровневой эвикцией и idle GC |
-| Локальный голос (`faster-whisper small` `int8`) | **+450 MB** | Ленивая загрузка при первом голосовом; автовыгрузка через `600s` |
+| Голос `base` (`int8`, `vad_filter=True`) | **368–662 MB** пик RSS | Рекомендуется для 2 GB RAM VM и ARM64 SBC (`1.3 с` x86_64 / `8.5 с` Cortex-A53 на 5 с аудио); автовыгрузка через `600s` |
+| Голос `small` (`int8`, по умолчанию) | **754–1520 MB** пик RSS | Рекомендуется для хостов с **≥ 4 GB RAM** (`~2 с` 4 vCPU AVX2 / `24.6 с` Cortex-A53); автовыгрузка через `600s` |
 
 ---
 

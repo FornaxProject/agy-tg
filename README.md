@@ -73,7 +73,8 @@ Open the link in Telegram to claim ownership and unlock the Admin panel (`🔐 A
 ### 3. Run as `systemd --user`
 
 ```bash
-install -Dm644 deploy/systemd/agy-tg.service ~/.config/systemd/user/agy-tg.service
+install -d ~/.config/systemd/user
+sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
 systemctl --user daemon-reload
 systemctl --user enable --now agy-tg.service
 journalctl --user -u agy-tg.service -f
@@ -112,7 +113,9 @@ flowchart TD
 Provision the unprivileged `agy-guest` Linux user, least-privilege POSIX ACLs, hardened `settings.json`, wildcard-free `sudoers` rules, and Bubblewrap mount-namespace isolation with one idempotent command:
 
 ```bash
-sudo apt-get install -y acl bubblewrap python3-pil python3-matplotlib python3-openpyxl python3-scipy
+sudo apt-get install -y acl bubblewrap
+# Optional: Python data-science packages if enabling guest sandbox shell
+# sudo apt-get install -y python3-pil python3-matplotlib python3-openpyxl python3-scipy
 sudo bash deploy/guest/install-guest.sh "$USER"
 ```
 
@@ -127,13 +130,14 @@ Set `AGY_TG_GUEST_ENABLED=true` in `~/.config/agy-tg/env`, restart `agy-tg.servi
 
 ## Resource Footprint
 
-Measured on a 4 vCPU x86_64 Linux VM (Xeon AVX2, Python 3.13, `agy` CLI):
+Verified on cold-start installations across both **x86_64** (Debian 13 VM, 2–4 vCPU) and **ARM64 (`aarch64`)** (Orange Pi Zero 3, 4 GB RAM, Armbian Debian 13):
 
-| State | Resident RAM | Notes |
+| State | Measured RAM | Notes |
 | --- | --- | --- |
 | Bridge idle (`agy-tg` + `admin_acp` idle) | **~130 MB** | `guest_acp` stays stopped (`0 MB`) until a guest writes |
 | Active ACP worker | **~340 MB** | Hard 2-worker budget with 3-tier LRU + idle GC eviction |
-| Local Voice STT (`faster-whisper small` `int8`) | **+450 MB** | Lazy-loaded on first voice note; auto-unloaded after `600s` idle |
+| Voice STT `base` (`int8`, `vad_filter=True`) | **368–662 MB** peak RSS | Recommended for 2 GB RAM VMs & ARM64 SBCs (`1.3s` x86_64 / `8.5s` Cortex-A53 for 5s audio); auto-unloads after `600s` |
+| Voice STT `small` (`int8`, default) | **754–1520 MB** peak RSS | Recommended for hosts with **≥ 4 GB RAM** (`~2s` 4 vCPU AVX2 / `24.6s` Cortex-A53); auto-unloads after `600s` |
 
 ---
 

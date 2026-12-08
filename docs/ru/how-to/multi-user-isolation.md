@@ -12,7 +12,9 @@ description: Развёртывание изолированного Linux-ко�
 Выполните идемпотентный скрипт от `root`:
 
 ```bash
-sudo apt-get install -y acl bubblewrap python3-pil python3-matplotlib python3-openpyxl python3-scipy
+sudo apt-get install -y acl bubblewrap
+# Опционально: Python-пакеты, если планируете включать гостевой data-science shell
+# sudo apt-get install -y python3-pil python3-matplotlib python3-openpyxl python3-scipy
 sudo bash deploy/guest/install-guest.sh "$USER"
 ```
 

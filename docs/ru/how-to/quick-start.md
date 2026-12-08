@@ -7,7 +7,7 @@ description: Установка и запуск agy-tg на Linux за 2 мин�
 
 ## Требования
 
-- Linux-сервер с **Python 3.13+** и [`uv`](https://docs.astral.sh/uv/)
+- Linux-сервер (`x86_64` или `aarch64` / ARM64) с **Python 3.13+** и [`uv`](https://docs.astral.sh/uv/)
 - Авторизованный CLI Google Antigravity (`~/.local/bin/agy`)
 - Токен бота Telegram от `@BotFather`
 
@@ -53,7 +53,8 @@ uv run agy-tg
 ## 4. Запуск через `systemd --user`
 
 ```bash
-install -Dm644 deploy/systemd/agy-tg.service ~/.config/systemd/user/agy-tg.service
+install -d ~/.config/systemd/user
+sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
 systemctl --user daemon-reload
 systemctl --user enable --now agy-tg.service
 journalctl --user -u agy-tg.service -f

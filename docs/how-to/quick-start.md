@@ -7,7 +7,7 @@ description: Install and run agy-tg on Linux in two minutes with zero-config own
 
 ## Prerequisites
 
-- Linux host with **Python 3.13+** and [`uv`](https://docs.astral.sh/uv/)
+- Linux host (`x86_64` or `aarch64` / ARM64) with **Python 3.13+** and [`uv`](https://docs.astral.sh/uv/)
 - Authenticated Google Antigravity CLI (`~/.local/bin/agy`)
 - Telegram Bot API token from `@BotFather`
 
@@ -55,7 +55,8 @@ Open it in Telegram to register as the owner and unlock the full admin interface
 ## 4. Enable `systemd --user` Service
 
 ```bash
-install -Dm644 deploy/systemd/agy-tg.service ~/.config/systemd/user/agy-tg.service
+install -d ~/.config/systemd/user
+sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
 systemctl --user daemon-reload
 systemctl --user enable --now agy-tg.service
 journalctl --user -u agy-tg.service -f

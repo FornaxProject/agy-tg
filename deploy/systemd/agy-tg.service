@@ -5,11 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/projects/infra/agy-tg
+WorkingDirectory=%h/agy-tg
 EnvironmentFile=%h/.config/agy-tg/env
 Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=-/usr/bin/sudo -n /usr/local/libexec/agy-guest-ctl sync-bin
-ExecStart=%h/.local/share/mise/shims/uv run --directory %h/projects/infra/agy-tg agy-tg
+ExecStart=/usr/bin/env uv run --directory %h/agy-tg agy-tg
 Restart=always
 RestartSec=5
 
