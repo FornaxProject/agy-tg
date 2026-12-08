@@ -81,6 +81,8 @@ jobs:
       - name: Build sdist & wheel + SHA256SUMS
         run: |
           set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          sed -i "s/^version = .*/version = \"${VER}\"/" pyproject.toml
           uv build
           (cd dist && sha256sum * > SHA256SUMS.txt)
 
