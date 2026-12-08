@@ -1,0 +1,85 @@
+"""Resilient Telegram getUpdates long-polling loop with backoff and graceful shutdown."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+import structlog
+
+from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
+
+log = structlog.get_logger(__name__)
+
+UpdateHandler = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class PollingConfig:
+    """Tuning parameters for Telegram long polling."""
+
+    poll_seconds: int = 25
+    initial_backoff_seconds: float = 1.0
+    max_backoff_seconds: float = 30.0
+    allowed_updates: tuple[str, ...] | None = None
+
+
+async def _sleep_or_stop(stop_event: asyncio.Event | None, delay: float) -> bool:
+    """Sleep for delay seconds; return True if stop_event fired early."""
+    if stop_event is None:
+        await asyncio.sleep(delay)
+        return False
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=delay)
+        return True
+    except TimeoutError:
+        return False
+
+
+async def run_polling(
+    client: TelegramClient,
+    handler: UpdateHandler,
+    *,
+    config: PollingConfig | None = None,
+    stop_event: asyncio.Event | None = None,
+    initial_offset: int | None = None,
+) -> int | None:
+    """Poll Telegram updates until stop_event is set; return the last processed offset."""
+    cfg = config or PollingConfig()
+    allowed = list(cfg.allowed_updates) if cfg.allowed_updates is not None else None
+    offset = initial_offset
+    backoff = cfg.initial_backoff_seconds
+
+    while stop_event is None or not stop_event.is_set():
+        try:
+            updates = await client.get_updates(
+                offset=offset,
+                poll_seconds=cfg.poll_seconds,
+                allowed_updates=allowed,
+            )
+            backoff = cfg.initial_backoff_seconds
+        except TelegramApiError as exc:
+            log.warning("telegram_poll_error", error=str(exc), backoff_seconds=backoff)
+            if await _sleep_or_stop(stop_event, backoff):
+                break
+            backoff = min(backoff * 2.0, cfg.max_backoff_seconds)
+            continue
+
+        for update in updates:
+            upd_id = update.get("update_id")
+            if isinstance(upd_id, int) and not isinstance(upd_id, bool):
+                offset = upd_id + 1
+            try:
+                await handler(update)
+            except TelegramApiError as exc:
+                log.warning("telegram_handler_api_error", update_id=upd_id, error=str(exc))
+            except Exception as exc:
+                log.exception(
+                    "telegram_handler_unexpected_error",
+                    update_id=upd_id,
+                    error=type(exc).__name__,
+                )
+
+    return offset

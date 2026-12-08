@@ -1,0 +1,4 @@
+# Install with: sudo visudo -cf deploy/guest/sudoers.agy-guest && sudo install -m 0440 deploy/guest/sudoers.agy-guest /etc/sudoers.d/agy-guest
+# Replace <BOT_USER> with the Linux user running agy-tg.service (installed automatically by install-guest.sh).
+Defaults!/usr/local/libexec/agy-guest-ctl env_keep += "AGY_GUEST_UID"
+<BOT_USER> ALL=(root) NOPASSWD: /usr/local/libexec/agy-guest-ctl acp, /usr/local/libexec/agy-guest-ctl usage, /usr/local/libexec/agy-guest-ctl login, /usr/local/libexec/agy-guest-ctl logout, /usr/local/libexec/agy-guest-ctl status, /usr/local/libexec/agy-guest-ctl sync-bin

@@ -1,0 +1,228 @@
+"""Entrypoint, bot-identity profile sync, quota watchdog, and polling loop."""
+
+from __future__ import annotations
+
+import asyncio
+import signal
+import sys
+from pathlib import Path
+
+import structlog
+
+from agy_tg.acp_client import AcpClient
+from agy_tg.auth import AuthManager, redact_sensitive_tokens
+from agy_tg.commands import sync_owner_commands
+from agy_tg.config import Settings
+from agy_tg.handlers import BridgeController
+from agy_tg.permission_guard import GuestPermissionGuard
+from agy_tg.quota import QuotaRow, fetch_quota, fetch_quota_cmd, format_quota_html
+from agy_tg.render import send_topic_message
+from agy_tg.store import SessionStore
+from agy_tg.tg_kit.access import AccessPolicy
+from agy_tg.tg_kit.client import TelegramClient
+from agy_tg.tg_kit.logging import redact_bot_tokens
+from agy_tg.tg_kit.polling import PollingConfig, run_polling
+from agy_tg.tg_kit.profile import apply_bot_profile, load_bot_profile
+from agy_tg.user_store import UserStore
+
+log = structlog.get_logger(__name__)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_PROFILE_PATH = _REPO_ROOT / "config" / "bot_profile.toml"
+_PROFILE_RU_PATH = _REPO_ROOT / "config" / "bot_profile.ru.toml"
+
+
+def _configure_logging() -> None:
+    structlog.configure(
+        processors=[
+            structlog.processors.TimeStamper(fmt="iso"),
+            structlog.processors.add_log_level,
+            redact_bot_tokens,
+            redact_sensitive_tokens,
+            structlog.processors.format_exc_info,
+            structlog.processors.JSONRenderer(),
+        ]
+    )
+
+
+async def _sync_identity(cfg: Settings, tg: TelegramClient, *, owner_id: int | None) -> None:
+    prof_path = (
+        _PROFILE_RU_PATH
+        if cfg.locale.lower().startswith("ru") and _PROFILE_RU_PATH.is_file()
+        else _PROFILE_PATH
+    )
+    if not prof_path.is_file():
+        log.warning("bot_profile_missing", path=str(prof_path))
+        return
+    profile = load_bot_profile(prof_path)
+    avatar_path = (_REPO_ROOT / profile.avatar) if profile.avatar else None
+    state_path = cfg.db_path.parent / "profile_state.json"
+    report = await apply_bot_profile(
+        tg,
+        profile,
+        admin_chat_id=owner_id or 0,
+        avatar_path=avatar_path,
+        state_path=state_path,
+    )
+    log.info(
+        "bot_profile_synced",
+        changed=report.changed,
+        unchanged=report.unchanged,
+        failed=report.failed,
+    )
+    await sync_owner_commands(tg, owner_id)
+
+
+async def _quota_watchdog(
+    cfg: Settings, tg: TelegramClient, auth: AuthManager, stop_event: asyncio.Event
+) -> None:
+    """Periodically check model quotas and alert owner once per low-quota window."""
+    alerted: set[tuple[str, str, str]] = set()
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=cfg.quota_check_interval_sec)
+            break
+        except TimeoutError:
+            pass
+        owner_id = auth.owner_id
+        if owner_id is None:
+            continue
+        try:
+            rows = await fetch_quota(cfg.agy_bin)
+        except Exception:
+            log.warning("quota_watchdog_fetch_failed")
+            continue
+        low = [r for r in rows if r.remaining_pct <= cfg.quota_warn_pct]
+        fresh = [r for r in low if (r.group, r.window, r.reset_iso) not in alerted]
+        if fresh:
+            for r in fresh:
+                alerted.add((r.group, r.window, r.reset_iso))
+            await send_topic_message(
+                tg,
+                owner_id,
+                "⚠️ <b>Низкий остаток квоты!</b>\n\n" + format_quota_html(rows),
+            )
+
+
+async def _worker_gc_loop(
+    cfg: Settings, controller: BridgeController, stop_event: asyncio.Event
+) -> None:
+    """Periodically evict idle ACP workers to keep RAM usage bounded."""
+    interval = max(1, cfg.worker_gc_interval_sec)
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            break
+        except TimeoutError:
+            pass
+        try:
+            await controller.reap_idle_workers()
+        except Exception:
+            log.exception("worker_gc_failed")
+
+
+async def run() -> None:
+    _configure_logging()
+    cfg = Settings()
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop_event.set)
+
+    store = SessionStore(cfg.db_path)
+    user_store = UserStore(store.conn)
+    acp = AcpClient(cfg.agy_bin)
+    guest_acp: AcpClient | None = None
+    guest_quota_fetcher = None
+    if cfg.guest_enabled:
+
+        def _lookup_owner(session_id: str) -> int | None:
+            rec = store.get_by_session_id(session_id)
+            return rec.user_id if rec is not None else None
+
+        def _is_shell_allowed(uid: int) -> bool:
+            u = user_store.get_user(uid)
+            if u is not None and u.sandbox_shell is not None:
+                return u.sandbox_shell
+            return cfg.guest_allow_sandbox_shell
+
+        guard = GuestPermissionGuard(
+            guest_data_root=cfg.guest_data_root,
+            session_owner_lookup=_lookup_owner,
+            allow_sandbox_shell=cfg.guest_allow_sandbox_shell,
+            shell_allowed_lookup=_is_shell_allowed,
+        )
+        guest_acp = AcpClient(
+            cfg.agy_bin,
+            command=("sudo", "-n", "/usr/local/libexec/agy-guest-ctl", "acp"),
+            permission_handler=guard.handle,
+        )
+
+        async def _fetch_guest_quota() -> list[QuotaRow]:
+            return await fetch_quota_cmd(
+                ("sudo", "-n", "/usr/local/libexec/agy-guest-ctl", "usage")
+            )
+
+        guest_quota_fetcher = _fetch_guest_quota
+
+    async with TelegramClient(cfg.bot_token, proxy=cfg.proxy) as tg:
+        me = await tg.call_method("getMe")
+        bot_username = str(me.get("username", "")) if isinstance(me, dict) else ""
+        auth = AuthManager(
+            settings=cfg, store=store, user_store=user_store, bot_username=bot_username
+        )
+        policy = AccessPolicy(
+            allowed_user_ids=frozenset({auth.owner_id} if auth.owner_id is not None else set()),
+            admin_user_ids=frozenset({auth.owner_id} if auth.owner_id is not None else set()),
+        )
+        await _sync_identity(cfg, tg, owner_id=auth.owner_id)
+        await acp.start()
+        if (claim_link := auth.format_claim_link()) is not None:
+            sys.stdout.write(f"[agy-tg] FIRST-RUN OWNER CLAIM (TTL 10m): {claim_link}\n")
+            sys.stdout.flush()
+        log.info(
+            "agy_tg_started",
+            bot=bot_username or "unknown",
+            owner_configured=auth.owner_id is not None,
+            guest_enabled=cfg.guest_enabled,
+        )
+
+        controller = BridgeController(
+            settings=cfg,
+            client=tg,
+            acp=acp,
+            store=store,
+            policy=policy,
+            auth=auth,
+            guest_acp=guest_acp,
+            guest_quota_fetcher=guest_quota_fetcher,
+        )
+        watchdog = asyncio.create_task(_quota_watchdog(cfg, tg, auth, stop_event))
+        gc_task = (
+            asyncio.create_task(_worker_gc_loop(cfg, controller, stop_event))
+            if cfg.worker_idle_ttl_sec > 0 or cfg.guest_idle_shutdown_sec > 0
+            else None
+        )
+        try:
+            await run_polling(
+                tg,
+                controller.handle_update,
+                config=PollingConfig(allowed_updates=("message", "callback_query")),
+                stop_event=stop_event,
+            )
+        finally:
+            watchdog.cancel()
+            if gc_task is not None:
+                gc_task.cancel()
+            if guest_acp is not None:
+                await guest_acp.stop()
+            await acp.stop()
+            store.close()
+
+
+def main() -> None:
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()

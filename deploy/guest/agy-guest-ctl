@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Root-owned allowlisted wrapper for isolated agy-guest operations (0755 root:root).
+# Install: sudo install -m 0755 -o root -g root deploy/guest/agy-guest-ctl /usr/local/libexec/agy-guest-ctl
+set -euo pipefail
+umask 0007
+
+readonly GUEST_USER="agy-guest"
+readonly GUEST_HOME="/var/lib/agy-guest"
+readonly OWNER_USER="<BOT_USER>"
+readonly AGY_BIN="/usr/local/bin/agy"
+readonly SAFE_PATH="/usr/local/bin:/usr/bin:/bin"
+readonly TOKEN_FILE="${GUEST_HOME}/.gemini/antigravity-cli/antigravity-oauth-token"
+
+if [[ $# -ne 1 ]]; then
+    echo "usage: agy-guest-ctl {acp|usage|login|logout|status|sync-bin}" >&2
+    exit 64
+fi
+
+run_as_guest() {
+    exec sudo -u "$GUEST_USER" -H env -i HOME="$GUEST_HOME" PATH="$SAFE_PATH" "$@"
+}
+
+run_guest_acp() {
+    local guest_uid="${AGY_GUEST_UID:-}"
+    local user_dir=""
+    if [[ -n "$guest_uid" ]]; then
+        if [[ ! "$guest_uid" =~ ^[0-9]{1,20}$ ]]; then
+            echo "invalid AGY_GUEST_UID" >&2
+            exit 64
+        fi
+        user_dir="${GUEST_HOME}/users/${guest_uid}"
+        if [[ ! -d "$user_dir" ]]; then
+            install -d -m 0770 -o "$GUEST_USER" -g "$GUEST_USER" -- "$user_dir"
+        fi
+    fi
+
+    if [[ -x /usr/bin/bwrap ]]; then
+        local bwrap_args=(
+            --ro-bind / /
+            --dev /dev
+            --proc /proc
+            --tmpfs /tmp
+            --tmpfs /home
+            --bind "$GUEST_HOME" "$GUEST_HOME"
+            --die-with-parent
+        )
+        if [[ -n "$user_dir" ]]; then
+            bwrap_args+=(
+                --tmpfs "${GUEST_HOME}/users"
+                --bind "$user_dir" "$user_dir"
+            )
+        fi
+        run_as_guest /usr/bin/bwrap "${bwrap_args[@]}" \
+            "$AGY_BIN" acp --sandbox --process-per-session --include-default-customizations=false
+    fi
+    run_as_guest "$AGY_BIN" acp --sandbox --process-per-session --include-default-customizations=false
+}
+
+sync_agy_binary() {
+    local owner_home src real_src magic
+    owner_home="$(getent passwd "$OWNER_USER" | cut -d: -f6)"
+    if [[ -z "$owner_home" || ! -d "$owner_home" ]]; then
+        echo "owner home not found for ${OWNER_USER}" >&2
+        exit 1
+    fi
+    src="${owner_home}/.local/bin/agy"
+    if [[ ! -f "$src" ]]; then
+        echo "owner agy binary missing: ${src}" >&2
+        exit 1
+    fi
+    real_src="$(readlink -f -- "$src")"
+    if [[ "$real_src" != "${owner_home}/"* || ! -f "$real_src" ]]; then
+        echo "refusing binary outside owner home" >&2
+        exit 1
+    fi
+    if [[ "$(stat -c '%U' -- "$real_src")" != "$OWNER_USER" ]]; then
+        echo "refusing binary not owned by ${OWNER_USER}" >&2
+        exit 1
+    fi
+    magic="$(od -An -tx1 -N4 -- "$real_src" | tr -d ' \n')"
+    if [[ "$magic" != "7f454c46" ]]; then
+        echo "refusing non-ELF binary" >&2
+        exit 1
+    fi
+    if [[ -f "$AGY_BIN" ]] && cmp -s -- "$real_src" "$AGY_BIN"; then
+        echo "up-to-date"
+        return 0
+    fi
+    install -m 0755 -o root -g root -- "$real_src" "$AGY_BIN"
+    echo "synced"
+}
+
+case "$1" in
+    acp)
+        run_guest_acp
+        ;;
+    usage)
+        run_as_guest "$AGY_BIN" usage --json
+        ;;
+    login)
+        run_as_guest "$AGY_BIN" acp --login
+        ;;
+    logout)
+        rm -f -- "$TOKEN_FILE"
+        ;;
+    status)
+        if [[ -s "$TOKEN_FILE" ]]; then
+            echo "authenticated"
+        else
+            echo "unauthenticated"
+        fi
+        ;;
+    sync-bin)
+        sync_agy_binary
+        ;;
+    *)
+        echo "unsupported command: $1" >&2
+        exit 64
+        ;;
+esac

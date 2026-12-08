@@ -1,0 +1,202 @@
+"""Post-turn file/artifact delivery and ACP tool-call metadata extractors."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import structlog
+
+from agy_tg.artifacts import ArtifactInfo, discover_artifacts, render_artifact_card
+from agy_tg.attachments import (
+    IMAGE_EXTS,
+    MAX_DOC_BYTES,
+    MAX_PHOTO_BYTES,
+    allowed_roots,
+    extract_file_refs,
+    guest_brain_root,
+    is_safe_path,
+    send_file_to_telegram,
+    send_photo_batch,
+)
+from agy_tg.config import Settings
+from agy_tg.render import send_topic_message
+from agy_tg.store import SessionRecord
+from agy_tg.tg_kit.client import TelegramClient
+
+log = structlog.get_logger(__name__)
+
+_INLINE_IMAGE_MIMES: frozenset[str] = frozenset({"image/jpeg", "image/png", "image/webp"})
+_STEP_ICON: dict[str, str] = {
+    "done": "✅",
+    "in_progress": "🔄",
+    "failed": "❌",
+    "skipped": "⏭",
+    "pending": "⬜",
+}
+
+
+def extract_tool_args(upd: dict[str, Any]) -> dict[str, Any]:
+    """Return structured tool arguments from ACP tool_call/tool_call_update payload."""
+    for key in ("args", "rawInput"):
+        val = upd.get(key)
+        if isinstance(val, dict):
+            return val
+    return {}
+
+
+def parse_steps_checklist(args: dict[str, Any]) -> list[str]:
+    """Format `update_steps` arguments into human-readable checklist lines."""
+    raw = args.get("steps")
+    if isinstance(raw, str):
+        with contextlib.suppress(json.JSONDecodeError):
+            raw = json.loads(raw)
+    if not isinstance(raw, list):
+        return []
+    lines: list[str] = []
+    for item in raw:
+        if isinstance(item, dict) and item.get("title"):
+            icon = _STEP_ICON.get(str(item.get("status", "pending")), "⬜")
+            lines.append(f"{icon} {item['title']}")
+    return lines
+
+
+def parse_artifact_meta(args: dict[str, Any]) -> tuple[Path, bool, bool, str] | None:
+    """Extract (path, user_facing, request_feedback, summary) from write_file args."""
+    raw_path = args.get("Path") or args.get("path")
+    meta = args.get("ArtifactMetadata")
+    if isinstance(meta, str):
+        with contextlib.suppress(json.JSONDecodeError):
+            meta = json.loads(meta)
+    if not raw_path or not isinstance(meta, dict):
+        return None
+    user_facing = bool(meta.get("UserFacing", meta.get("userFacing", True)))
+    request_feedback = bool(meta.get("RequestFeedback", meta.get("requestFeedback", False)))
+    summary = str(meta.get("Summary") or meta.get("summary") or "").strip()
+    return (Path(str(raw_path)), user_facing, request_feedback, summary)
+
+
+async def download_incoming_document(
+    client: TelegramClient,
+    settings: Settings,
+    doc: dict[str, Any],
+    dest_dir: Path,
+) -> tuple[str, bytes | Path, str]:
+    """Download an incoming Telegram document as inline image bytes or a saved file."""
+    file_id = str(doc.get("file_id", ""))
+    file_size = int(doc.get("file_size", 0) or 0)
+    if not file_id or file_size > MAX_DOC_BYTES:
+        raise ValueError("Файл слишком большой (лимит 20 МБ) или некорректный")
+    info = await client.call_method("getFile", {"file_id": file_id})
+    url = f"https://api.telegram.org/file/bot{settings.bot_token.get_secret_value()}/{info['file_path']}"
+    async with httpx.AsyncClient(timeout=30.0, proxy=settings.proxy) as http:
+        resp = await http.get(url)
+        resp.raise_for_status()
+        raw = resp.content
+    mime = str(doc.get("mime_type") or "application/octet-stream").lower()
+    if mime in _INLINE_IMAGE_MIMES and len(raw) <= MAX_PHOTO_BYTES:
+        return ("image", raw, mime)
+    raw_name = Path(str(doc.get("file_name") or "upload.bin")).name
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", raw_name) or "upload.bin"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / safe_name
+    target.write_bytes(raw)
+    return ("file", target, mime)
+
+
+async def deliver_turn_files(
+    *,
+    tg: TelegramClient,
+    settings: Settings,
+    chat_id: int,
+    thread_id: int,
+    rec: SessionRecord,
+    final_text: str,
+    created_artifacts: dict[Path, tuple[bool, bool, str]],
+    on_register_originals: Callable[[list[Path]], str] | None,
+    is_guest: bool = False,
+) -> tuple[int, int, int]:
+    """Send referenced images, documents, and UserFacing Markdown artifacts safely."""
+    roots = allowed_roots(settings, rec, is_guest=is_guest)
+    ordered_paths: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(cand: Path) -> None:
+        safe = is_safe_path(cand, roots)
+        if safe is None:
+            log.warning("attachment_blocked_or_missing", candidate=str(cand))
+            return
+        if safe not in seen:
+            seen.add(safe)
+            ordered_paths.append(safe)
+
+    for ref in extract_file_refs(final_text):
+        _add(ref)
+    for art_path, (user_facing, _rf, _sum) in created_artifacts.items():
+        if user_facing:
+            _add(art_path)
+    if not ordered_paths:
+        return (0, 0, 0)
+
+    images = [p for p in ordered_paths if p.suffix.lower() in IMAGE_EXTS]
+    others = [p for p in ordered_paths if p.suffix.lower() not in IMAGE_EXTS]
+    b_root = guest_brain_root(settings) if is_guest else settings.brain_root
+    brain_artifacts = discover_artifacts(b_root, rec.session_id)
+    art_index = {item.path.resolve(): (idx, item) for idx, item in enumerate(brain_artifacts)}
+
+    sent_imgs = 0
+    if images:
+        orig_cb = on_register_originals(images) if on_register_originals is not None else None
+        sent_imgs = await send_photo_batch(
+            tg, chat_id, images, thread_id=thread_id, originals_cb=orig_cb
+        )
+
+    sent_docs = 0
+    sent_arts = 0
+    for path in others:
+        art_entry = art_index.get(path)
+        meta_tuple = created_artifacts.get(path)
+        is_md_artifact = path.suffix.lower() == ".md" and (
+            art_entry is not None or meta_tuple is not None
+        )
+        if is_md_artifact:
+            idx, info = (
+                art_entry
+                if art_entry is not None
+                else (
+                    0,
+                    ArtifactInfo(
+                        path=path,
+                        name=path.name,
+                        size=path.stat().st_size,
+                        summary=meta_tuple[2] if meta_tuple else "",
+                        user_facing=True,
+                        request_feedback=meta_tuple[1] if meta_tuple else False,
+                    ),
+                )
+            )
+            if meta_tuple is not None and meta_tuple[1] and not info.request_feedback:
+                info = ArtifactInfo(
+                    path=info.path,
+                    name=info.name,
+                    size=info.size,
+                    summary=info.summary or meta_tuple[2],
+                    user_facing=True,
+                    request_feedback=True,
+                    updated_ts=info.updated_ts,
+                )
+            card_html, kb = render_artifact_card(info, idx)
+            await send_topic_message(tg, chat_id, card_html, thread_id=thread_id, reply_markup=kb)
+            sent_arts += 1
+        else:
+            mid = await send_file_to_telegram(
+                tg, chat_id, path, thread_id=thread_id, as_photo=False, caption=path.name
+            )
+            if mid is not None:
+                sent_docs += 1
+    return (sent_imgs, sent_docs, sent_arts)

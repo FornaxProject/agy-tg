@@ -1,0 +1,54 @@
+---
+title: Конфигурация и переменные
+description: Справочник всех переменных AGY_TG_*, загружаемых из ~/.config/agy-tg/env.
+---
+
+# Конфигурация и переменные
+
+Все настройки имеют префикс `AGY_TG_` и читаются из `~/.config/agy-tg/env` (`0600`) или переменных окружения процесса.
+
+## Основные настройки
+
+| Переменная | По умолчанию | Описание |
+| --- | --- | --- |
+| `AGY_TG_BOT_TOKEN` | *(обязательно)* | Токен бота от `@BotFather` |
+| `AGY_TG_OWNER_ID` | не задан | Числовой Telegram ID владельца; оставьте пустым для `/start claim_<token>` |
+| `AGY_TG_LOCALE` | `en` | Язык интерфейса и промптов по умолчанию (`en` или `ru`); меняется на каждого пользователя в меню |
+| `AGY_TG_TIMEZONE` | `UTC` | IANA-таймзона для времени сброса квот (например, `Europe/Moscow`) |
+| `AGY_TG_PROJECTS_ROOT` | `~/projects` | Корневая папка проектов (сканируется динамически) |
+| `AGY_TG_AGY_BIN` | `~/.local/bin/agy` | Путь к бинарю `agy` CLI владельца |
+| `AGY_TG_DEFAULT_MODEL` | `gemini-4-neon` | Модель по умолчанию для владельца |
+| `AGY_TG_DEFAULT_EFFORT` | `high` | Уровень мышления (`low`, `medium`, `high`, `xhigh`, `max`) |
+| `AGY_TG_PROXY` | не задан | Опциональный HTTP/SOCKS5 прокси для Telegram Bot API |
+
+## Пул воркеров и квоты
+
+| Переменная | По умолчанию | Описание |
+| --- | --- | --- |
+| `AGY_TG_MAX_LIVE_WORKERS` | `2` | Максимум одновременно живых ACP-воркеров владельца |
+| `AGY_TG_MAX_TOTAL_WORKERS` | `2` | Общий бюджет живых воркеров (владелец + гости) |
+| `AGY_TG_WORKER_IDLE_TTL_SEC` | `1800` | Закрытие простаивающего воркера через N секунд |
+| `AGY_TG_QUOTA_WARN_PCT` | `15` | Порог фонового предупреждения о низком остатке квоты |
+
+## Мультипользовательский контур гостей
+
+| Переменная | По умолчанию | Описание |
+| --- | --- | --- |
+| `AGY_TG_GUEST_ENABLED` | `false` | Включить изолированный контур `agy-guest` (требует `install-guest.sh`) |
+| `AGY_TG_GUEST_ALLOW_SANDBOX_SHELL` | `false` | Дефолт песочницы Python/Vision (переключается на каждого гостя в Админ-UI) |
+| `AGY_TG_GUEST_DEFAULT_MODEL` | `gemini-4-carbon` | Модель гостей по умолчанию |
+| `AGY_TG_GUEST_DEFAULT_EFFORT` | `low` | Усилие гостей по умолчанию |
+| `AGY_TG_GUEST_DEFAULT_LIMIT_5H_PCT` | `10.0` | 5-часовой лимит гостя в % (`0` = без лимита) |
+| `AGY_TG_GUEST_DEFAULT_LIMIT_WEEKLY_PCT` | `10.0` | Недельный лимит гостя в % (`0` = без лимита) |
+| `AGY_TG_GUEST_TURN_TIMEOUT_SEC` | `240` | Максимальная длительность одного хода гостя |
+| `AGY_TG_GUEST_IDLE_SHUTDOWN_SEC` | `1200` | Остановка `guest_acp` до `0 MB` RAM после простоя |
+
+## Локальный голос (STT)
+
+| Переменная | По умолчанию | Описание |
+| --- | --- | --- |
+| `AGY_TG_VOICE_ENABLED` | `true` | Включить распознавание голоса (при установленном extra `voice`) |
+| `AGY_TG_VOICE_MODEL` | `small` | Модель `faster-whisper` (`tiny`, `base`, `small`, `medium`) |
+| `AGY_TG_VOICE_LANGUAGE` | не задан | Принудительный код языка (`ru`, `en`); без параметра — автоопределение |
+| `AGY_TG_VOICE_IDLE_UNLOAD_SEC` | `600` | Выгрузка модели из RAM после простоя |
+| `AGY_TG_VOICE_MAX_BYTES` | `20971520` | Максимальный размер входящего аудио (20 МБ) |

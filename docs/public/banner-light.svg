@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="agy-tg — Interactive Telegram Bridge for Google Antigravity ACP">
+  <defs>
+    <linearGradient id="bg-l" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8f7f4"/>
+      <stop offset="60%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f0fdfa"/>
+    </linearGradient>
+    <linearGradient id="ember-l" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ea580c"/>
+      <stop offset="100%" stop-color="#c2410c"/>
+    </linearGradient>
+    <linearGradient id="teal-l" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="18" fill="url(#bg-l)" stroke="#dcd7cd" stroke-width="2"/>
+  <g opacity="0.14" stroke="#94a3b8" stroke-width="1">
+    <line x1="0" y1="60" x2="1200" y2="60"/>
+    <line x1="0" y1="120" x2="1200" y2="120"/>
+    <line x1="0" y1="180" x2="1200" y2="180"/>
+    <line x1="0" y1="240" x2="1200" y2="240"/>
+  </g>
+  <rect x="52" y="54" width="68" height="68" rx="16" fill="#ffffff" stroke="#d8d4cb" stroke-width="2"/>
+  <path d="M68 102 L86 68 L104 102 L95 102 L86 84 L77 102 Z" fill="url(#ember-l)"/>
+  <circle cx="86" cy="100" r="5" fill="url(#teal-l)"/>
+  <text x="142" y="84" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" letter-spacing="2.8" fill="#c2410c">FORNAX PROJECT</text>
+  <text x="140" y="128" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="48" font-weight="800" fill="#0f172a">agy-tg</text>
+  <text x="52" y="176" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" fill="#334155">Interactive Telegram Bridge for Google Antigravity ACP</text>
+  <text x="52" y="206" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15" fill="#64748b">Multi-topic workspaces · Two-process Bubblewrap guest sandbox · Local Whisper STT · i18n</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">
+    <rect x="52" y="232" width="108" height="28" rx="6" fill="#fff7ed" stroke="#fdba74"/>
+    <text x="106" y="250" text-anchor="middle" fill="#c2410c">Python 3.13+</text>
+    <rect x="172" y="232" width="118" height="28" rx="6" fill="#f0fdfa" stroke="#5eead4"/>
+    <text x="231" y="250" text-anchor="middle" fill="#0f766e">bwrap Sandbox</text>
+    <rect x="302" y="232" width="132" height="28" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="368" y="250" text-anchor="middle" fill="#1e293b">faster-whisper</text>
+    <rect x="446" y="232" width="112" height="28" rx="6" fill="#f0fdfa" stroke="#5eead4"/>
+    <text x="502" y="250" text-anchor="middle" fill="#0f766e">EN / RU i18n</text>
+    <rect x="570" y="232" width="102" height="28" rx="6" fill="#fff7ed" stroke="#fdba74"/>
+    <text x="621" y="250" text-anchor="middle" fill="#c2410c">AGPL-3.0</text>
+  </g>
+  <g transform="translate(800, 44)">
+    <rect width="348" height="212" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+    <text x="20" y="30" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#475569">ZERO-TRUST TOPOLOGY</text>
+    <rect x="20" y="46" width="308" height="36" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="34" y="69" font-family="ui-monospace, monospace" font-size="13" fill="#0f172a">Telegram Bot API  -&gt;  agy-tg (WAL)</text>
+    <line x1="110" y1="82" x2="110" y2="108" stroke="#ea580c" stroke-width="2"/>
+    <line x1="240" y1="82" x2="240" y2="108" stroke="#0f766e" stroke-width="2"/>
+    <rect x="20" y="108" width="144" height="84" rx="8" fill="#fff7ed" stroke="#ea580c"/>
+    <text x="32" y="130" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#c2410c">OWNER</text>
+    <text x="32" y="150" font-family="ui-monospace, monospace" font-size="11" fill="#1e293b">admin_acp</text>
+    <text x="32" y="168" font-family="ui-monospace, monospace" font-size="11" fill="#475569">Topics &amp; Repos</text>
+    <text x="32" y="184" font-family="ui-monospace, monospace" font-size="11" fill="#475569">Priority Slot</text>
+    <rect x="176" y="108" width="152" height="84" rx="8" fill="#f0fdfa" stroke="#0f766e"/>
+    <text x="188" y="130" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0f766e">GUESTS (FIFO)</text>
+    <text x="188" y="150" font-family="ui-monospace, monospace" font-size="11" fill="#1e293b">agy-guest + bwrap</text>
+    <text x="188" y="168" font-family="ui-monospace, monospace" font-size="11" fill="#475569">Per-UID mount ns</text>
+    <text x="188" y="184" font-family="ui-monospace, monospace" font-size="11" fill="#475569">5h/7d Quota Caps</text>
+  </g>
+</svg>

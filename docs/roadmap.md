@@ -1,0 +1,43 @@
+---
+title: Roadmap
+description: Delivery milestones for FornaxProject/agy-tg from initial Telegram UI to public OSS v1.0.
+---
+
+# Roadmap — `agy-tg`
+
+## Phase 1 — Interactive UI & Core Hardening (`v0.1.0`)
+
+- [x] Bot profile & avatar synced at startup
+- [x] Persistent 2×2 Reply bar and editable in-place main menu
+- [x] Paginated project, model, reasoning effort, and session pickers with close confirmation
+- [x] Live quota view with traffic-light indicators, reset countdowns, and low-quota alerts
+- [x] Resilient ACP subprocess lifecycle (`stderr` drain, `process_epoch` invalidation, SQLite `session_history`)
+- [x] General chat mode, buffered unassigned prompt picker, and New Project incubator wizard
+
+## Phase 2 — Media, Artifacts & Worker Reliability (`v0.2.x`)
+
+- [x] Outbound/inbound file & photo delivery, `/artifacts` browser + plan approval cards, interactive `ask_question` buttons
+- [x] Three-tier ACP worker eviction (`WorkerPool`: topic-switch, LRU cap, idle GC), visible callback error fallback, and structured JSON tracebacks
+
+## Phase 3 — Multi-User Isolation, In-Bot Auth & Sandboxed Guest Tools (`v0.3.0`–`v0.5.0`)
+
+- [x] ADR-0001, fail-closed RBAC (`claim_`/`inv_`/Knock 24h, DM-only guests), `user_id` anti-IDOR isolation, admin-enforced per-user model/effort & 5h/7d quota-share limits (`10%` default via `agy usage --json` float64)
+- [x] Two-process `guest_acp` OS isolation (`agy-guest` user, `/usr/local/libexec/agy-guest-ctl`, wildcard-free `sudoers`, POSIX ACLs), bidirectional `session/request_permission` `GuestPermissionGuard`, and `SlotScheduler`
+- [x] In-bot `agy acp --login` OAuth flow for Admin & Guest with immediate `deleteMessage`, log redaction, and proactive auth-error alerts
+- [x] Scoped Telegram slash menus, history preservation on `/close`, and per-user live Admin UI toggle for sandboxed Python/Agentic Vision tools
+
+## Phase 4 — Maintainability, Quota Precision & Daily UX (`v0.6.x`)
+
+- [x] Decomposed `handlers.py` into thin coordinator + focused services (`session_service`, `guest_models`, `owner_runner`, `auth_flow`, `oauth_handlers`, `screen_builders`)
+- [x] Automatic `/usr/local/bin/agy` sync (`agy-guest-ctl sync-bin` + `ExecStartPre`)
+- [x] Shared-account quota overlap guard (`quota_guard.py`), combined guest summary in `/quota`, and private `My Limit` view for guests
+- [x] Local voice STT (`faster-whisper` CPU `int8` with lazy load & idle RAM unloading)
+- [x] Quick-command buttons (`/plan`, `/fix`, `/code-audit`) and optional per-topic pinned status card
+
+## Phase 5 — Public GitHub OSS Graduation (`FornaxProject/agy-tg` `v1.0.0`)
+
+- [x] Per-guest Linux mount-namespace isolation via Bubblewrap (`bwrap`) inside `agy-guest-ctl`
+- [x] Embedded `tg_kit` (zero private dependencies), dynamic project groups, configurable timezone (`AGY_TG_TIMEZONE`), and `voice_model="small"` default
+- [x] Full `en` / `ru` TOML `i18n` with per-user toggle (`🌐 EN / RU`) and CI parity test gate
+- [x] `AGPL-3.0-only` license, adaptive SVG showcase (`banner-dark/light`, `ui-preview-en/ru`), bilingual `README.md` / `README.ru.md`, and VitePress documentation site (`en` + `ru`)
+- [ ] Export clean orphan history via `oss-pipeline` to `github.com/FornaxProject/agy-tg` + GitHub Actions supply-chain CI/release (`pip-audit`, Cosign, SBOM, SLSA) + `agy-tg-lab` companion

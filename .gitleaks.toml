@@ -1,0 +1,12 @@
+title = "agy-tg gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test fixtures and example placeholders"
+paths = [
+  '''^tests/''',
+  '''^\.env\.example$''',
+  '''^docs/package-lock\.json$''',
+]

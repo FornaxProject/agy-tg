@@ -1,0 +1,54 @@
+---
+title: Configuration & Environment
+description: Complete reference for AGY_TG_* environment variables loaded from ~/.config/agy-tg/env.
+---
+
+# Configuration & Environment
+
+All settings use the `AGY_TG_` prefix and are loaded from `~/.config/agy-tg/env` (`0600`) or process environment variables.
+
+## Core Settings
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_TG_BOT_TOKEN` | *(required)* | Telegram Bot API token from `@BotFather` |
+| `AGY_TG_OWNER_ID` | unset | Numeric owner Telegram ID; leave unset on first run for `/start claim_<token>` |
+| `AGY_TG_LOCALE` | `en` | Default UI & agent prompt language (`en` or `ru`); overridable per user in Telegram |
+| `AGY_TG_TIMEZONE` | `UTC` | IANA timezone for quota reset formatting (e.g. `UTC`, `Europe/Moscow`, `America/New_York`) |
+| `AGY_TG_PROJECTS_ROOT` | `~/projects` | Root directory scanned dynamically for repositories and 1-level project groups |
+| `AGY_TG_AGY_BIN` | `~/.local/bin/agy` | Path to the owner's `agy` CLI binary |
+| `AGY_TG_DEFAULT_MODEL` | `gemini-4-neon` | Default model for owner sessions |
+| `AGY_TG_DEFAULT_EFFORT` | `high` | Default reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`) |
+| `AGY_TG_PROXY` | unset | Optional HTTP or SOCKS5 proxy URL for Telegram Bot API |
+
+## Worker Pool & Quotas
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_TG_MAX_LIVE_WORKERS` | `2` | Maximum concurrent live ACP workers for owner |
+| `AGY_TG_MAX_TOTAL_WORKERS` | `2` | Combined live worker budget across owner and guest pools |
+| `AGY_TG_WORKER_IDLE_TTL_SEC` | `1800` | Evict idle ACP workers after this many seconds |
+| `AGY_TG_QUOTA_WARN_PCT` | `15` | Background alert threshold for remaining account quota |
+
+## Multi-User Guest Contour
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_TG_GUEST_ENABLED` | `false` | Enable isolated `agy-guest` contour (requires `install-guest.sh`) |
+| `AGY_TG_GUEST_ALLOW_SANDBOX_SHELL` | `false` | Global default for sandboxed Python/Vision shell (overridable live per guest in Admin UI) |
+| `AGY_TG_GUEST_DEFAULT_MODEL` | `gemini-4-carbon` | Default model enforced for guests |
+| `AGY_TG_GUEST_DEFAULT_EFFORT` | `low` | Default reasoning effort enforced for guests |
+| `AGY_TG_GUEST_DEFAULT_LIMIT_5H_PCT` | `10.0` | Default 5-hour quota share cap per guest (`0` = unlimited) |
+| `AGY_TG_GUEST_DEFAULT_LIMIT_WEEKLY_PCT` | `10.0` | Default weekly quota share cap per guest (`0` = unlimited) |
+| `AGY_TG_GUEST_TURN_TIMEOUT_SEC` | `240` | Hard per-turn timeout for guest prompts |
+| `AGY_TG_GUEST_IDLE_SHUTDOWN_SEC` | `1200` | Stop idle `guest_acp` subprocess back to `0 MB` RAM |
+
+## Local Voice STT
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_TG_VOICE_ENABLED` | `true` | Enable voice/audio transcription when `[voice]` extra is installed |
+| `AGY_TG_VOICE_MODEL` | `small` | `faster-whisper` model (`tiny`, `base`, `small`, `medium`) |
+| `AGY_TG_VOICE_LANGUAGE` | unset | Optional forced ISO-639-1 language code; auto-detected when omitted |
+| `AGY_TG_VOICE_IDLE_UNLOAD_SEC` | `600` | Unload Whisper model from RAM after idle timeout |
+| `AGY_TG_VOICE_MAX_BYTES` | `20971520` | Maximum inbound audio size in bytes (20 MB) |

@@ -1,0 +1,37 @@
+name = "Antigravity · агент"
+short_description = "Интерактивный Telegram-мост для Google Antigravity ACP: проекты, изоляция гостей, квоты и голос."
+description = """🚀 Интерактивный Telegram-мост для Google Antigravity (agy acp).
+
+• Работа с проектами по топикам и режим обычного чата
+• Выбор модели и глубины мышления, контроль квот (/quota)
+• Мультипользовательская изоляция гостей (Linux + Bubblewrap)
+• Фото, документы, артефакты и локальный голос (faster-whisper)"""
+avatar = "assets/agy-tg.jpg"
+
+[[commands]]
+command = "start"
+description = "Главное меню"
+
+[[commands]]
+command = "chat"
+description = "Новый чат"
+
+[[commands]]
+command = "sessions"
+description = "Мои сессии"
+
+[[commands]]
+command = "artifacts"
+description = "Артефакты и файлы чата"
+
+[[commands]]
+command = "quota"
+description = "Мой остаток лимита"
+
+[[commands]]
+command = "cancel"
+description = "Остановить текущий ответ"
+
+[[commands]]
+command = "close"
+description = "Закрыть текущий чат"

@@ -1,0 +1,35 @@
+# git-cliff: computes SemVer tags and formatted release notes in CI from
+# Conventional Commits. Git tags are the single source of truth for versions
+# (pyproject.toml stays at 0.0.0).
+
+[changelog]
+header = ""
+body = """
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group }}
+{% for commit in commits %}
+- {{ commit.message | split(pat="\n") | first | upper_first }}\
+{% endfor %}
+{% endfor %}
+"""
+trim = true
+footer = ""
+
+[bump]
+initial_tag = "v0.1.0"
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+protect_breaking_commits = true
+tag_pattern = "v[0-9]*"
+sort_commits = "newest"
+commit_parsers = [
+  { message = "^feat", group = "🚀 Features" },
+  { message = "^fix", group = "🐛 Bug Fixes" },
+  { message = "^perf", group = "⚡ Performance" },
+  { message = "^refactor", group = "♻️ Refactor" },
+  { message = "^revert", group = "⏪ Revert" },
+  { message = "^(ci|build|chore|style|test|docs|merge)", skip = true },
+  { message = ".*", group = "🔧 Other" },
+]

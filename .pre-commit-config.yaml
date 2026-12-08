@@ -1,0 +1,42 @@
+# Local quality gate. Read-only checks matching Taskfile.yml and Gitea CI.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: detect-private-key
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check src tests
+        language: system
+        pass_filenames: false
+        types: [python]
+
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run ruff format --check src tests
+        language: system
+        pass_filenames: false
+        types: [python]
+
+      - id: mypy
+        name: mypy --strict
+        entry: uv run mypy src tests
+        language: system
+        pass_filenames: false
+        types: [python]
+
+      - id: gitleaks
+        name: gitleaks secret scan
+        entry: gitleaks detect --no-git --no-banner
+        language: system
+        pass_filenames: false

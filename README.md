@@ -1,0 +1,165 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
+  <img alt="agy-tg — Interactive Telegram Bridge for Google Antigravity ACP" src="assets/banner-light.svg" width="100%">
+</picture>
+
+<p>
+  <strong>English</strong> · <a href="README.ru.md">Русский</a>
+</p>
+
+<p>
+  <a href="https://github.com/FornaxProject/agy-tg/releases"><img src="https://img.shields.io/github/v/release/FornaxProject/agy-tg?style=flat-square&color=c2410c&label=release" alt="Release"></a>
+  <a href="https://github.com/FornaxProject/agy-tg/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/FornaxProject/agy-tg/ci.yml?style=flat-square&color=0f766e&label=ci" alt="CI Status"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.13%2B%20%7C%20uv-1f2229?style=flat-square&logo=python&logoColor=fb923c" alt="Python 3.13+"></a>
+  <a href="deploy/guest/install-guest.sh"><img src="https://img.shields.io/badge/sandbox-Linux%20%2B%20Bubblewrap-1f2229?style=flat-square&logo=linux&logoColor=2dd4bf" alt="Linux + Bubblewrap"></a>
+  <a href="src/agy_tg/locales/"><img src="https://img.shields.io/badge/i18n-EN%20%7C%20RU-1f2229?style=flat-square&color=0f766e" alt="EN | RU"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-c2410c?style=flat-square" alt="AGPL-3.0-only"></a>
+</p>
+
+<p>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#interface-preview">Interface</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#multi-user-isolation">Multi-User Sandbox</a> ·
+  <a href="#resource-footprint">Benchmarks</a> ·
+  <a href="#design-philosophy--non-goals">Philosophy</a> ·
+  <a href="https://fornaxproject.github.io/agy-tg/">Documentation</a>
+</p>
+
+</div>
+
+---
+
+**`agy-tg`** is a self-hosted, Zero-Trust Telegram bridge for **Google Antigravity** (`agy acp`), built under the [Fornax Project](https://github.com/FornaxProject) umbrella. Control multiple repositories across Telegram Forum Topics, onboard family or teammates into kernel-isolated Bubblewrap sandboxes with strict 5h/7d quota shares, and talk hands-free via local `faster-whisper` speech-to-text.
+
+## Quick Start
+
+### Prerequisites
+
+- Linux host with **Python 3.13+**, [`uv`](https://docs.astral.sh/uv/), and authenticated `agy` CLI (`~/.local/bin/agy`).
+- A Telegram bot token from `@BotFather`.
+
+### 1. Install & Configure
+
+```bash
+git clone https://github.com/FornaxProject/agy-tg.git
+cd agy-tg
+uv sync                 # core install (~130 MB idle)
+# uv sync --extra voice # optional: local faster-whisper STT (small int8)
+
+install -d -m 0700 ~/.config/agy-tg
+cp .env.example ~/.config/agy-tg/env
+chmod 0600 ~/.config/agy-tg/env
+$EDITOR ~/.config/agy-tg/env   # set AGY_TG_BOT_TOKEN (and AGY_TG_LOCALE=en|ru)
+```
+
+### 2. Launch & Claim Ownership (Zero-Config)
+
+```bash
+uv run agy-tg
+```
+
+When `AGY_TG_OWNER_ID` is unset on first start, `agy-tg` prints a 10-minute one-time claim link:
+
+```text
+[agy-tg] FIRST-RUN OWNER CLAIM (TTL 10m): https://t.me/<your_bot>?start=claim_<token>
+```
+
+Open the link in Telegram to claim ownership and unlock the Admin panel (`🔐 Access`).
+
+### 3. Run as `systemd --user`
+
+```bash
+install -Dm644 deploy/systemd/agy-tg.service ~/.config/systemd/user/agy-tg.service
+systemctl --user daemon-reload
+systemctl --user enable --now agy-tg.service
+journalctl --user -u agy-tg.service -f
+```
+
+---
+
+## Interface Preview
+
+<img src="assets/ui-preview-en.svg" alt="agy-tg Telegram UI preview for owner workspaces and isolated guest quota allowance" width="100%">
+
+- **Button-First Navigation:** persistent Reply bar, in-place editable menus, paginated project/model/effort/session/artifact pickers, one-tap `/plan` · `/fix` · `/audit` buttons, optional pinned topic status cards, and live `🌐 EN / RU` per-user language switching.
+- **Resilient Live Turns:** editable progress card with periodic timer, `[🚫 Stop]` cancel, mid-turn steering, fence-safe Markdown chunking, inbound photos/documents, outbound image galleries with lossless `Originals`, and native `ask_question` interactive buttons.
+- **Local Voice-to-Text:** optional `faster-whisper` (`small`, CPU `int8`) transcribes Telegram `voice`/`audio` locally without external APIs and unloads from RAM automatically after 10 minutes idle.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Owner["Owner (DM &amp; Forum Topics)"] --> Bot["agy-tg (Python 3.13 · SQLite WAL · i18n)"]
+    Guest["Guests (DM-only · RBAC + Quotas)"] --> Bot
+    Bot --> Voice["Optional VoiceTranscriber (faster-whisper int8)"]
+    Bot --> AdminACP["admin_acp (agy acp --process-per-session)"]
+    Bot --> Sched["SlotScheduler (2-worker budget, FIFO guest queue)"]
+    Sched --> Ctl["sudo -n /usr/local/libexec/agy-guest-ctl acp"]
+    Ctl --> Bwrap["Bubblewrap (ro / · tmpfs /home · per-UID bind)"]
+    Bwrap --> GuestACP["agy-guest: agy acp --sandbox + GuestPermissionGuard"]
+```
+
+---
+
+## Multi-User Isolation
+
+Provision the unprivileged `agy-guest` Linux user, least-privilege POSIX ACLs, hardened `settings.json`, wildcard-free `sudoers` rules, and Bubblewrap mount-namespace isolation with one idempotent command:
+
+```bash
+sudo apt-get install -y acl bubblewrap python3-pil python3-matplotlib python3-openpyxl python3-scipy
+sudo bash deploy/guest/install-guest.sh "$USER"
+```
+
+Set `AGY_TG_GUEST_ENABLED=true` in `~/.config/agy-tg/env`, restart `agy-tg.service`, and authenticate the guest profile directly in Telegram via **`🔐 Access → 🔑 OAuth → Guest`** (pasted OAuth URLs/codes are deleted immediately and scrubbed from logs).
+
+- **Per-guest mount namespace:** `SlotScheduler` passes `AGY_GUEST_UID` via scoped `env_keep` and recycles `guest_acp` when switching between different guests so Guest A cannot even see Guest B's directory or `/home/*`.
+- **Per-user sandbox shell toggle:** grant or revoke sandboxed Python/Agentic Vision execution live per guest in the Admin UI without restarting the service.
+- **Fair quota shares:** per-guest 5h and weekly percentage caps (`10%` default via `agy usage --json` float64 deltas), shared-account overlap protection, and a private `📊 My limit` view for each guest.
+- **Automatic binary sync:** `ExecStartPre` runs `agy-guest-ctl sync-bin` to keep `/usr/local/bin/agy` synchronized after `agy update`.
+
+---
+
+## Resource Footprint
+
+Measured on a 4 vCPU x86_64 Linux VM (Xeon AVX2, Python 3.13, `agy` CLI):
+
+| State | Resident RAM | Notes |
+| --- | --- | --- |
+| Bridge idle (`agy-tg` + `admin_acp` idle) | **~130 MB** | `guest_acp` stays stopped (`0 MB`) until a guest writes |
+| Active ACP worker | **~340 MB** | Hard 2-worker budget with 3-tier LRU + idle GC eviction |
+| Local Voice STT (`faster-whisper small` `int8`) | **+450 MB** | Lazy-loaded on first voice note; auto-unloaded after `600s` idle |
+
+---
+
+## Design Philosophy & Non-Goals
+
+- **Zero-Trust by default:** fail-closed RBAC, wildcard-free `sudoers`, OS-level user and mount-namespace boundaries, zero plaintext secrets in logs or Git.
+- **Single-host pragmatism:** `systemd --user` + SQLite WAL + zero external brokers (no Redis, no Postgres, no mandatory Docker daemon).
+- **Non-Goals:** `agy-tg` is intentionally focused on Google Antigravity (`agy acp`) over Telegram. For a multi-agent Go appliance with embedded Web UI, split-egress proxy, and Git workspace sync, see its sister project [**Fornax**](https://github.com/FornaxProject/fornax).
+
+---
+
+## Supply-Chain Verification
+
+Every tagged GitHub release ships with `SHA256SUMS.txt`, Keyless Sigstore Cosign `.bundle` signatures, SPDX SBOM (`.spdx.json`), and SLSA Build Provenance:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+gh attestation verify agy_tg-*.whl --repo FornaxProject/agy-tg
+```
+
+## Contributing & Security
+
+- Quality gates: `task check` (`ruff`, `mypy --strict`, config smoke, `pytest` including `test_i18n_parity`) and `task ci` (`gitleaks` + `uv lock --check` + `task check`).
+- Adding a new language requires a single TOML file in `src/agy_tg/locales/` passing `test_i18n_parity`.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)**. See [LICENSE](LICENSE) for full terms.

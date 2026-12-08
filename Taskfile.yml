@@ -1,0 +1,46 @@
+version: "3"
+
+tasks:
+  check:
+    desc: Run lint, format, typecheck, config smoke, and tests
+    cmds:
+      - uv run ruff check src tests
+      - uv run ruff format --check src tests
+      - uv run mypy src tests
+      - task: check-config
+      - uv run pytest -q
+
+  check-config:
+    desc: Validate bot_profile.toml, avatar asset, and systemd unit
+    cmds:
+      - |
+        uv run python -c '
+        import pathlib, tomllib
+        profile = tomllib.loads(pathlib.Path("config/bot_profile.toml").read_text("utf-8"))
+        assert profile.get("name"), "bot_profile.toml missing name"
+        assert profile.get("commands"), "bot_profile.toml missing commands"
+        avatar = pathlib.Path(profile["avatar"])
+        assert avatar.is_file() and avatar.stat().st_size > 0, f"missing avatar: {avatar}"
+        unit = pathlib.Path("deploy/systemd/agy-tg.service").read_text("utf-8")
+        assert "[Service]" in unit and "ExecStart=" in unit, "invalid systemd unit"
+        name = profile["name"]
+        cmd_count = len(profile["commands"])
+        print(f"config ok: {name} ({cmd_count} commands, avatar {avatar.stat().st_size}B)")
+        '
+
+  ci:
+    desc: Run full local CI gate (secrets + lockfile + check)
+    cmds:
+      - gitleaks detect --no-git --no-banner
+      - uv lock --check
+      - task: check
+
+  pre-commit:
+    desc: Run pre-commit hooks on all files
+    cmds:
+      - pre-commit run --all-files
+
+  run:
+    desc: Run bot locally
+    cmds:
+      - uv run agy-tg

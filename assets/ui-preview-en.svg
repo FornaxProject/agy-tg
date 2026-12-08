@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" role="img" aria-label="agy-tg Telegram UI preview (English)">
+  <rect width="1120" height="430" rx="16" fill="#0e0f12" stroke="#262b36" stroke-width="2"/>
+  <text x="36" y="38" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#fb923c" letter-spacing="1.8">OWNER WORKSPACE (FORUM TOPIC #12)</text>
+  <text x="580" y="38" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#2dd4bf" letter-spacing="1.8">ISOLATED GUEST DM (BWRAP SANDBOX)</text>
+  <g transform="translate(36, 54)">
+    <rect width="504" height="346" rx="14" fill="#171b23" stroke="#2c3342" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">Antigravity · Bridge</text>
+    <text x="20" y="64" font-family="ui-monospace, monospace" font-size="13" fill="#cbd5e1">Project: apps/fornax</text>
+    <text x="20" y="88" font-family="ui-monospace, monospace" font-size="13" fill="#cbd5e1">Model:   Gemini 4 Neon · high</text>
+    <text x="20" y="112" font-family="ui-monospace, monospace" font-size="13" fill="#2dd4bf">Status:  ready (worker warm)</text>
+    <text x="20" y="138" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#64748b">Topic #12 · type your task or send a voice message</text>
+    <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="middle">
+      <rect x="20" y="156" width="226" height="32" rx="7" fill="#c2410c"/>
+      <text x="133" y="177" fill="#ffffff">Switch project</text>
+      <rect x="256" y="156" width="228" height="32" rx="7" fill="#232936"/>
+      <text x="370" y="177" fill="#e2e8f0">Sessions</text>
+      <rect x="20" y="196" width="226" height="32" rx="7" fill="#232936"/>
+      <text x="133" y="217" fill="#e2e8f0">Model</text>
+      <rect x="256" y="196" width="228" height="32" rx="7" fill="#232936"/>
+      <text x="370" y="217" fill="#e2e8f0">Effort</text>
+      <rect x="20" y="236" width="148" height="30" rx="7" fill="#1e293b" stroke="#334155"/>
+      <text x="94" y="255" fill="#93c5fd">/plan</text>
+      <rect x="178" y="236" width="148" height="30" rx="7" fill="#1e293b" stroke="#334155"/>
+      <text x="252" y="255" fill="#fdba74">/fix</text>
+      <rect x="336" y="236" width="148" height="30" rx="7" fill="#1e293b" stroke="#334155"/>
+      <text x="410" y="255" fill="#5eead4">/audit</text>
+      <rect x="20" y="274" width="148" height="30" rx="7" fill="#232936"/>
+      <text x="94" y="293" fill="#e2e8f0">Quotas</text>
+      <rect x="178" y="274" width="148" height="30" rx="7" fill="#232936"/>
+      <text x="252" y="293" fill="#e2e8f0">Pin status</text>
+      <rect x="336" y="274" width="148" height="30" rx="7" fill="#232936"/>
+      <text x="410" y="293" fill="#e2e8f0">EN / RU</text>
+      <rect x="20" y="310" width="148" height="26" rx="7" fill="#232936"/>
+      <text x="94" y="327" fill="#cbd5e1">Refresh</text>
+      <rect x="178" y="310" width="148" height="26" rx="7" fill="#115e59"/>
+      <text x="252" y="327" fill="#ccfbf1">Access</text>
+      <rect x="336" y="310" width="148" height="26" rx="7" fill="#7f1d1d"/>
+      <text x="410" y="327" fill="#fecaca">Close</text>
+    </g>
+  </g>
+  <g transform="translate(580, 54)">
+    <rect width="504" height="346" rx="14" fill="#171b23" stroke="#2c3342" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">My quota allowance</text>
+    <text x="20" y="62" font-family="ui-monospace, monospace" font-size="13" fill="#cbd5e1">Model: gemini-4-carbon (admin-assigned)</text>
+    <rect x="20" y="82" width="464" height="62" rx="9" fill="#111820" stroke="#263240"/>
+    <text x="34" y="106" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#2dd4bf">5 hours:  [█████████░] 94%</text>
+    <text x="34" y="130" font-family="ui-monospace, monospace" font-size="11.5" fill="#94a3b8">used 0.6% / 10% · turns: 4 · reset today 18:00</text>
+    <rect x="20" y="156" width="464" height="62" rx="9" fill="#111820" stroke="#263240"/>
+    <text x="34" y="180" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#2dd4bf">Weekly:   [██████████] 98%</text>
+    <text x="34" y="204" font-family="ui-monospace, monospace" font-size="11.5" fill="#94a3b8">used 0.2% / 10% · turns: 4 · reset 15.12 10:00</text>
+    <rect x="20" y="232" width="464" height="54" rx="9" fill="#1b1814" stroke="#7c2d12"/>
+    <text x="34" y="254" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#fb923c">Local Voice STT (faster-whisper small)</text>
+    <text x="34" y="274" font-family="ui-monospace, monospace" font-size="11.5" fill="#cbd5e1">Transcribed: "Crop the background and export PNG"</text>
+    <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="middle">
+      <rect x="20" y="302" width="226" height="32" rx="7" fill="#0f766e"/>
+      <text x="133" y="323" fill="#ffffff">Refresh</text>
+      <rect x="256" y="302" width="228" height="32" rx="7" fill="#232936"/>
+      <text x="370" y="323" fill="#e2e8f0">Back</text>
+    </g>
+  </g>
+</svg>
