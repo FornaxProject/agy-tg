@@ -8,10 +8,11 @@ from typing import TYPE_CHECKING
 from agy_tg.admin_ui import render_auth_alert, render_knock_card
 from agy_tg.auth import ActorInfo
 from agy_tg.commands import sync_owner_commands
+from agy_tg.i18n import t
 from agy_tg.render import send_topic_message
 from agy_tg.tg_kit.client import TelegramApiError
 from agy_tg.tg_kit.markup import escape_html
-from agy_tg.ui_menus import GUEST_REPLY_KEYBOARD, REPLY_KEYBOARD
+from agy_tg.ui_menus import guest_reply_keyboard, reply_keyboard
 
 if TYPE_CHECKING:
     from agy_tg.handlers import BridgeController
@@ -21,16 +22,17 @@ async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, te
     """Handle /start claim_, /start inv_, or access-knock requests from unauthorized DMs."""
     if not text.startswith("/start"):
         return
+    loc = ctrl.locale_for(actor.user_id)
     parts = text.split(maxsplit=1)
     arg = parts[1].strip() if len(parts) > 1 else ""
     if arg.startswith("claim_"):
         if ctrl.auth.try_claim_owner(actor, arg[len("claim_") :]):
-            await sync_owner_commands(ctrl.tg, actor.user_id)
+            await sync_owner_commands(ctrl.tg, actor.user_id, locale=loc)
             await send_topic_message(
                 ctrl.tg,
                 actor.chat_id,
-                "👑 <b>Вы назначены владельцем бота!</b>",
-                reply_markup=REPLY_KEYBOARD,
+                t("auth.owner_claimed", locale=loc),
+                reply_markup=reply_keyboard(loc),
             )
             await ctrl.send_screen(
                 actor.chat_id,
@@ -44,8 +46,8 @@ async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, te
             await send_topic_message(
                 ctrl.tg,
                 actor.chat_id,
-                "✅ <b>Доступ открыт!</b> Можете писать вопросы прямо в чат.",
-                reply_markup=GUEST_REPLY_KEYBOARD,
+                t("auth.invite_accepted", locale=loc),
+                reply_markup=guest_reply_keyboard(loc),
             )
             await ctrl.send_screen(
                 actor.chat_id,
@@ -53,12 +55,17 @@ async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, te
                 ctrl.build_menu_screen(actor.chat_id, 0, user_id=actor.user_id),
             )
             if (oid := ctrl.auth.owner_id) is not None:
+                owner_loc = ctrl.locale_for(oid)
                 with contextlib.suppress(TelegramApiError):
                     await send_topic_message(
                         ctrl.tg,
                         oid,
-                        f"👤 Новый гость по инвайту: <b>{escape_html(actor.display_name)}</b> "
-                        f"(<code>{actor.user_id}</code>)",
+                        t(
+                            "auth.new_guest_notify",
+                            locale=owner_loc,
+                            name=escape_html(actor.display_name),
+                            user_id=actor.user_id,
+                        ),
                     )
         return
     should_notify, existing = ctrl.auth.register_knock(actor)
@@ -68,17 +75,17 @@ async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, te
         await send_topic_message(
             ctrl.tg,
             actor.chat_id,
-            "🔒 <b>Доступ ограничен.</b> Запрос отправлен администратору.",
+            t("auth.access_restricted", locale=loc),
         )
         if (oid := ctrl.auth.owner_id) is not None:
-            text_k, kb_k = render_knock_card(actor)
+            text_k, kb_k = render_knock_card(actor, locale=ctrl.locale_for(oid))
             with contextlib.suppress(TelegramApiError):
                 await send_topic_message(ctrl.tg, oid, text_k, reply_markup=kb_k)
     elif existing is not None and existing.role == "pending":
         await send_topic_message(
             ctrl.tg,
             actor.chat_id,
-            "⏳ Запрос уже отправлен администратору. Ожидайте одобрения.",
+            t("auth.request_pending", locale=loc),
         )
 
 
@@ -86,7 +93,7 @@ async def notify_auth_error(ctrl: BridgeController, profile: str) -> None:
     """Alert owner with a one-click re-authentication button when OAuth fails."""
     if (oid := ctrl.auth.owner_id) is None:
         return
-    text, kb = render_auth_alert(profile)
+    text, kb = render_auth_alert(profile, locale=ctrl.locale_for(oid))
     with contextlib.suppress(TelegramApiError):
         await send_topic_message(ctrl.tg, oid, text, reply_markup=kb)
 

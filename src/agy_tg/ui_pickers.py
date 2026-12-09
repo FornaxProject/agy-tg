@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from agy_tg.acp_types import ModelChoice
+from agy_tg.i18n import t
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.markup import InlineKeyboardBuilder, escape_html
 from agy_tg.ui_menus import (
@@ -27,7 +28,7 @@ SESSIONS_PER_PAGE = 6
 
 
 def render_projects_screen(
-    projects: list[str], *, group: str = "all", page: int = 0
+    projects: list[str], *, group: str = "all", page: int = 0, locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build paginated project picker with group filter tabs."""
     indexed = [
@@ -41,20 +42,27 @@ def render_projects_screen(
     start = safe_page * PROJECTS_PER_PAGE
     window = indexed[start : start + PROJECTS_PER_PAGE]
 
-    group_lbl = "Все группы" if group == "all" else f"Группа {group}"
+    group_lbl = (
+        t("pickers.all_groups", locale=locale)
+        if group == "all"
+        else t("pickers.group_named", locale=locale, group=group)
+    )
+    section_line = t(
+        "pickers.projects_section", locale=locale, group=escape_html(group_lbl), total=total
+    )
     text = (
-        f"📁 <b>Выбор проекта</b>\n\n"
-        f"Раздел: <code>{escape_html(group_lbl)}</code> ({total})\n\n"
-        "<i>Или вручную: /new infra/app ref:dev/kit</i>"
+        f"{t('pickers.projects_title', locale=locale)}\n\n"
+        f"{section_line}\n\n"
+        f"{t('pickers.projects_manual_hint', locale=locale)}"
     )
 
     kb = InlineKeyboardBuilder()
     kb.row(
-        styled_btn("💬 Просто чат", CB_NAV.encode("chat")),
-        styled_btn("✨ Проект-бланк", CB_NAV.encode("blank"), style="primary"),
+        styled_btn(t("menu.just_chat", locale=locale), CB_NAV.encode("chat")),
+        styled_btn(t("menu.blank_project", locale=locale), CB_NAV.encode("blank"), style="primary"),
     )
     present_groups = sorted({p.split("/", 1)[0] for p in projects if "/" in p})
-    tabs = [("all", "Все"), *((g, g) for g in present_groups)]
+    tabs = [("all", t("pickers.all_tab", locale=locale)), *((g, g) for g in present_groups)]
     tab_btns = [
         styled_btn(f"{'✅ ' if g == group else ''}{lbl}", CB_NAV.encode("proj", g, 0))
         for g, lbl in tabs
@@ -81,38 +89,41 @@ def render_projects_screen(
             nav.append(styled_btn("▶️", CB_NAV.encode("proj", group, safe_page + 1)))
         kb.row(*nav)
 
-    kb.row(*back_row())
+    kb.row(*back_row(locale=locale))
     return text, kb.build()
 
 
 def render_models_screen(
-    models: list[ModelChoice], current: str, effort: str
+    models: list[ModelChoice], current: str, effort: str, *, locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build single-column model picker (up to 40 chars per button)."""
     cur_name = resolve_model_name(current, models)
-    text = (
-        f"🧠 <b>Выбор модели</b>\n\n"
-        f"Текущая: <code>{escape_html(cur_name)}</code> · <code>{escape_html(effort)}</code>"
+    current_line = t(
+        "pickers.models_current",
+        locale=locale,
+        model=escape_html(cur_name),
+        effort=escape_html(effort),
     )
+    text = f"{t('pickers.models_title', locale=locale)}\n\n{current_line}"
     kb = InlineKeyboardBuilder()
     for idx, choice in enumerate(models):
         prefix = "✅ " if choice.id == current else ""
         kb.row(styled_btn(f"{prefix}{choice.name}", CB_MODEL.encode(idx), limit=LIST_BTN_LIMIT))
     kb.row(
-        styled_btn("⚡ Мышление", CB_NAV.encode("effort")),
-        styled_btn("↩️ Назад", CB_NAV.encode("menu")),
+        styled_btn(t("menu.effort_btn", locale=locale), CB_NAV.encode("effort")),
+        styled_btn(t("menu.back", locale=locale), CB_NAV.encode("menu")),
     )
     return text, kb.build()
 
 
 def render_efforts_screen(
-    efforts: list[str], current_model: str, current_effort: str
+    efforts: list[str], current_model: str, current_effort: str, *, locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build reasoning effort picker."""
     text = (
-        f"⚡ <b>Уровень мышления</b>\n\n"
-        f"Модель: <code>{escape_html(current_model)}</code>\n"
-        f"Текущий: <code>{escape_html(current_effort)}</code>"
+        f"{t('pickers.efforts_title', locale=locale)}\n\n"
+        f"{t('pickers.efforts_model', locale=locale, model=escape_html(current_model))}\n"
+        f"{t('pickers.efforts_current', locale=locale, effort=escape_html(current_effort))}"
     )
     kb = InlineKeyboardBuilder()
     btns = [
@@ -122,8 +133,8 @@ def render_efforts_screen(
     for i in range(0, len(btns), 3):
         kb.row(*btns[i : i + 3])
     kb.row(
-        styled_btn("🧠 Модель", CB_NAV.encode("model")),
-        styled_btn("↩️ Назад", CB_NAV.encode("menu")),
+        styled_btn(t("menu.model_btn", locale=locale), CB_NAV.encode("model")),
+        styled_btn(t("menu.back", locale=locale), CB_NAV.encode("menu")),
     )
     return text, kb.build()
 
@@ -136,18 +147,27 @@ def render_sessions_screen(
     page: int = 0,
     hot_sessions: frozenset[str] | set[str] = frozenset(),
     is_owner: bool = True,
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build paginated recent sessions switcher."""
     kb = InlineKeyboardBuilder()
     if not recent:
-        text = "📋 <b>Сессии</b>\n\nСохранённых сессий пока нет."
+        text = t("pickers.sessions_empty", locale=locale)
         if is_owner:
             kb.row(
-                styled_btn("🆕 Выбрать проект", CB_NAV.encode("proj", "all", 0), style="primary")
+                styled_btn(
+                    t("pickers.pick_project_new", locale=locale),
+                    CB_NAV.encode("proj", "all", 0),
+                    style="primary",
+                )
             )
         else:
-            kb.row(styled_btn("💬 Начать чат", CB_NAV.encode("chat"), style="primary"))
-        kb.row(*back_row())
+            kb.row(
+                styled_btn(
+                    t("menu.start_chat", locale=locale), CB_NAV.encode("chat"), style="primary"
+                )
+            )
+        kb.row(*back_row(locale=locale))
         return text, kb.build()
 
     pages = max(1, (len(recent) + SESSIONS_PER_PAGE - 1) // SESSIONS_PER_PAGE)
@@ -155,12 +175,12 @@ def render_sessions_screen(
     start = safe_page * SESSIONS_PER_PAGE
     window = recent[start : start + SESSIONS_PER_PAGE]
 
-    lines = ["📋 <b>Последние сессии</b>", ""]
+    lines = [t("pickers.sessions_title", locale=locale), ""]
     for idx, rec in enumerate(window, start=start + 1):
         is_cur = current is not None and current.session_id == rec.session_id
         is_hot = rec.session_id in hot_sessions
         mark = ("✅ " if is_cur else "") + ("🟢 " if is_hot else "")
-        label = f"{session_display_label(projects_root, rec)} · {rec.model}"
+        label = f"{session_display_label(projects_root, rec, locale=locale)} · {rec.model}"
         lines.append(f"{mark}<b>{idx}.</b> <code>{escape_html(label)}</code>")
         btn_label = f"{mark}{label}"
         kb.row(styled_btn(btn_label, CB_RESUME.encode(rec.session_id[:36]), limit=LIST_BTN_LIMIT))
@@ -174,5 +194,5 @@ def render_sessions_screen(
             nav.append(styled_btn("▶️", CB_NAV.encode("sess", safe_page + 1)))
         kb.row(*nav)
 
-    kb.row(*back_row())
+    kb.row(*back_row(locale=locale))
     return "\n".join(lines), kb.build()

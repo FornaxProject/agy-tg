@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agy_tg.commands import PROJECT_GROUPS
+from agy_tg.i18n import t
 from agy_tg.project_blank import BLANK_TEMPLATES, ProjectDraft, template_label
 from agy_tg.tg_kit.markup import CallbackCodec, InlineKeyboardBuilder, escape_html
 from agy_tg.ui_menus import (
@@ -21,42 +22,35 @@ CB_UNASSIGNED = CallbackCodec("u")
 REFS_PER_PAGE = 8
 
 
-def render_blank_wizard(draft: ProjectDraft) -> tuple[str, dict[str, Any]]:
+def render_blank_wizard(draft: ProjectDraft, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
     """Build editable wizard card for configuring a new project blank."""
     name_val = f"<code>{escape_html(draft.group)}/{escape_html(draft.slug)}</code>"
-    name_line = name_val if draft.slug else "<i>не задано (режим инкубатора)</i>"
+    name_line = name_val if draft.slug else t("blank.name_unset", locale=locale)
     refs_line = (
         ", ".join(f"<code>{escape_html(r)}</code>" for r in draft.refs)
         if draft.refs
-        else "<i>нет</i>"
+        else t("blank.none", locale=locale)
     )
     desc_preview = clip_label(draft.description, 220) if draft.description else ""
-    desc_line = escape_html(desc_preview) if desc_preview else "<i>не задано</i>"
+    desc_line = escape_html(desc_preview) if desc_preview else t("blank.unset", locale=locale)
 
     lines = [
-        "✨ <b>Проект-бланк · новый проект</b>",
+        t("blank.title", locale=locale),
         "",
-        f"📂 Группа: <code>{escape_html(draft.group)}</code>",
-        f"🧱 Шаблон: <code>{escape_html(template_label(draft.template))}</code>",
-        f"📝 Путь: {name_line}",
-        f"📎 Референсы ({len(draft.refs)}): {refs_line}",
-        f"📄 ТЗ: {desc_line}",
+        t("blank.group_row", locale=locale, group=escape_html(draft.group)),
+        t(
+            "blank.template_row",
+            locale=locale,
+            template=escape_html(template_label(draft.template)),
+        ),
+        t("blank.path_row", locale=locale, path=name_line),
+        t("blank.refs_row", locale=locale, count=len(draft.refs), refs=refs_line),
+        t("blank.spec_row", locale=locale, spec=desc_line),
     ]
     if draft.awaiting_input:
-        lines.extend(
-            [
-                "",
-                "✏️ <b>Жду сообщение:</b> напиши <code>my-app — Описание</code> "
-                "или просто текст ТЗ (для инкубатора).",
-            ]
-        )
+        lines.extend(["", t("blank.awaiting_input", locale=locale)])
     else:
-        lines.extend(
-            [
-                "",
-                "<i>С именем — создаст проект и запустит /init; без имени — откроет инкубатор.</i>",
-            ]
-        )
+        lines.extend(["", t("blank.mode_hint", locale=locale)])
 
     kb = InlineKeyboardBuilder()
     grp_btns = [
@@ -74,17 +68,26 @@ def render_blank_wizard(draft: ProjectDraft) -> tuple[str, dict[str, Any]]:
         kb.row(*tpl_btns[i : i + 3])
 
     kb.row(
-        styled_btn(f"📎 Референсы ({len(draft.refs)})", CB_BLANK.encode("refs", "all", 0)),
-        styled_btn("✏️ Имя / ТЗ", CB_BLANK.encode("input")),
+        styled_btn(
+            t("blank.refs_btn", locale=locale, count=len(draft.refs)),
+            CB_BLANK.encode("refs", "all", 0),
+        ),
+        styled_btn(t("blank.input_btn", locale=locale), CB_BLANK.encode("input")),
     )
     if draft.slug:
         kb.row(
-            styled_btn("✅ Создать и /init", CB_BLANK.encode("launch"), style="success"),
-            styled_btn("❌ Сброс имени", CB_BLANK.encode("clear_name")),
+            styled_btn(
+                t("blank.create_btn", locale=locale), CB_BLANK.encode("launch"), style="success"
+            ),
+            styled_btn(t("blank.clear_name_btn", locale=locale), CB_BLANK.encode("clear_name")),
         )
     else:
-        kb.row(styled_btn("🚀 В инкубатор", CB_BLANK.encode("launch"), style="primary"))
-    kb.row(*back_row())
+        kb.row(
+            styled_btn(
+                t("blank.incubator_btn", locale=locale), CB_BLANK.encode("launch"), style="primary"
+            )
+        )
+    kb.row(*back_row(locale=locale))
     return "\n".join(lines), kb.build()
 
 
@@ -94,6 +97,7 @@ def render_blank_refs_picker(
     *,
     group: str = "all",
     page: int = 0,
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build multi-select reference repository picker for the blank wizard."""
     indexed = [
@@ -107,15 +111,23 @@ def render_blank_refs_picker(
     start = safe_page * REFS_PER_PAGE
     window = indexed[start : start + REFS_PER_PAGE]
 
-    group_lbl = "Все группы" if group == "all" else f"Группа {group}"
-    text = (
-        f"📎 <b>Референсы для бланка</b>\n\n"
-        f"Раздел: <code>{escape_html(group_lbl)}</code> ({total}) · выбрано: <b>{len(selected)}</b>"
+    group_lbl = (
+        t("pickers.all_groups", locale=locale)
+        if group == "all"
+        else t("pickers.group_named", locale=locale, group=group)
     )
+    refs_section = t(
+        "blank.refs_section",
+        locale=locale,
+        group=escape_html(group_lbl),
+        total=total,
+        selected=len(selected),
+    )
+    text = f"{t('blank.refs_title', locale=locale)}\n\n{refs_section}"
 
     kb = InlineKeyboardBuilder()
     present = [g for g in PROJECT_GROUPS if any(p.startswith(f"{g}/") for p in projects)]
-    tabs = [("all", "Все"), *((g, g) for g in present)]
+    tabs = [("all", t("pickers.all_tab", locale=locale)), *((g, g) for g in present)]
     tab_btns = [
         styled_btn(f"{'✅ ' if g == group else ''}{lbl}", CB_BLANK.encode("refs", g, 0))
         for g, lbl in tabs
@@ -147,14 +159,18 @@ def render_blank_refs_picker(
         kb.row(*nav)
 
     kb.row(
-        styled_btn(f"✅ Готово ({len(selected)})", CB_BLANK.encode("open"), style="primary"),
-        styled_btn("↩️ Назад", CB_NAV.encode("menu")),
+        styled_btn(
+            t("blank.done_btn", locale=locale, count=len(selected)),
+            CB_BLANK.encode("open"),
+            style="primary",
+        ),
+        styled_btn(t("menu.back", locale=locale), CB_NAV.encode("menu")),
     )
     return text, kb.build()
 
 
 def render_unassigned_prompt(
-    preview: str, *, has_photo: bool = False
+    preview: str, *, has_photo: bool = False, locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build mode-selection card shown when owner messages an empty chat/topic."""
     snippet = clip_label(preview.strip(), 180) if preview.strip() else ""
@@ -163,18 +179,22 @@ def render_unassigned_prompt(
     elif snippet:
         quote = f"<i>«{escape_html(snippet)}»</i>"
     else:
-        quote = "📸 <i>Фото без подписи</i>"
+        quote = t("blank.photo_no_caption", locale=locale)
 
     text = (
-        "🚀 <b>Куда направить сообщение?</b>\n\n"
+        f"{t('blank.unassigned_title', locale=locale)}\n\n"
         f"{quote}\n\n"
-        "Выбери режим для этого чата — сообщение отправится сразу после выбора."
+        f"{t('blank.unassigned_hint', locale=locale)}"
     )
     kb = InlineKeyboardBuilder()
-    kb.row(styled_btn("💬 Просто чат", CB_UNASSIGNED.encode("chat"), style="primary"))
     kb.row(
-        styled_btn("📁 Выбрать проект", CB_UNASSIGNED.encode("proj")),
-        styled_btn("✨ Проект-бланк", CB_UNASSIGNED.encode("blank")),
+        styled_btn(
+            t("menu.just_chat", locale=locale), CB_UNASSIGNED.encode("chat"), style="primary"
+        )
     )
-    kb.row(styled_btn("❌ Отмена", CB_UNASSIGNED.encode("drop")))
+    kb.row(
+        styled_btn(t("menu.pick_project", locale=locale), CB_UNASSIGNED.encode("proj")),
+        styled_btn(t("menu.blank_project", locale=locale), CB_UNASSIGNED.encode("blank")),
+    )
+    kb.row(styled_btn(t("common.cancel", locale=locale), CB_UNASSIGNED.encode("drop")))
     return text, kb.build()

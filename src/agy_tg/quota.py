@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
+from agy_tg.i18n import t
 from agy_tg.tg_kit.markup import escape_html
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -55,13 +56,12 @@ class QuotaRow:
         ref = (now or datetime.now(UTC)).astimezone(tz)
         delta_days = (dt.date() - ref.date()).days
         hhmm = dt.strftime("%H:%M")
-        is_ru = locale.lower().startswith("ru")
         if delta_days == 0:
-            return f"{'сегодня' if is_ru else 'today'} {hhmm}"
+            return f"{t('quota.day_today', locale=locale)} {hhmm}"
         if delta_days == 1:
-            return f"{'завтра' if is_ru else 'tomorrow'} {hhmm}"
+            return f"{t('quota.day_tomorrow', locale=locale)} {hhmm}"
         if delta_days == -1:
-            return f"{'вчера' if is_ru else 'yesterday'} {hhmm}"
+            return f"{t('quota.day_yesterday', locale=locale)} {hhmm}"
         if dt.year != ref.year:
             return dt.strftime("%d.%m.%Y %H:%M")
         return dt.strftime("%d.%m %H:%M")
@@ -149,26 +149,33 @@ def _bar(pct: int, width: int = 10) -> str:
     return "█" * filled + "░" * (width - filled)
 
 
-def format_quota_html(rows: list[QuotaRow], *, now: datetime | None = None) -> str:
+def format_quota_html(
+    rows: list[QuotaRow],
+    *,
+    now: datetime | None = None,
+    tz_name: str = "UTC",
+    locale: str = "en",
+) -> str:
     """Render quota rows into a compact Telegram HTML card."""
     if not rows:
-        return "⚠️ <b>Квоты недоступны</b>\n\nНе удалось прочитать вывод <code>agy -p /usage</code>."
+        return t("quota.unavailable", locale=locale)
     cur_now = now or datetime.now(UTC)
-    lines = ["📊 <b>Квоты Antigravity</b>"]
+    lines = [t("quota.title", locale=locale)]
     current_group = ""
+    reset_lbl = t("quota.reset_label", locale=locale)
     for row in rows:
         if row.group != current_group:
             current_group = row.group
             lines.append(f"\n<b>{escape_html(current_group)}</b>")
         short_win = "5h" if "Five Hour" in row.window else "7d"
         icon = "🟢" if row.remaining_pct >= 35 else ("🟡" if row.remaining_pct >= 15 else "🔴")
-        reset = escape_html(row.format_reset_msk(now=cur_now))
+        reset = escape_html(row.format_reset(now=cur_now, tz_name=tz_name, locale=locale))
         lines.append(
             f"{icon} <code>{short_win}</code> <code>{_bar(row.remaining_pct)}</code> "
-            f"<b>{row.remaining_pct}%</b> · сброс {reset}"
+            f"<b>{row.remaining_pct}%</b> · {reset_lbl} {reset}"
         )
-    now_msk = cur_now.astimezone(MSK).strftime("%H:%M")
-    lines.append(f"\n<i>Обновлено в {now_msk}</i>")
+    now_local = cur_now.astimezone(resolve_timezone(tz_name)).strftime("%H:%M")
+    lines.append(f"\n{t('quota.updated_at', locale=locale, time=now_local)}")
     return "\n".join(lines)
 
 

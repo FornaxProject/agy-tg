@@ -183,8 +183,8 @@ async def test_guest_ui_history_preservation_prompt_and_scoped_commands(tmp_path
     # 1. Empty sessions screen for guest must NOT show project picker button.
     _, guest_empty_kb = render_sessions_screen(tmp_path, [], None, is_owner=False)
     labels = [b["text"] for row in guest_empty_kb["inline_keyboard"] for b in row]
-    assert "💬 Начать чат" in labels
-    assert "🆕 Выбрать проект" not in labels
+    assert "💬 Start chat" in labels
+    assert "🆕 Select project" not in labels
 
     # 2. Dedicated guest system prompt forbids run_command and allows artifacts.
     guest_prompt = system_append_for_mode("guest")

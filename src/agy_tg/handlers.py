@@ -18,7 +18,7 @@ from agy_tg.callbacks import dispatch_callback
 from agy_tg.commands import discover_projects
 from agy_tg.config import Settings
 from agy_tg.guest_runner import submit_guest_prompt
-from agy_tg.i18n import normalize_locale
+from agy_tg.i18n import normalize_locale, t
 from agy_tg.oauth_flow import OAuthLoginManager
 from agy_tg.owner_runner import submit_owner_prompt
 from agy_tg.project_blank import ProjectDraft
@@ -240,8 +240,10 @@ class BridgeController:
     ) -> Screen:
         return screen_builders.build_menu_screen(self, chat_id, thread_id, user_id=user_id)
 
-    def build_projects_screen(self, *, group: str = "all", page: int = 0) -> Screen:
-        return screen_builders.build_projects_screen(self, group=group, page=page)
+    def build_projects_screen(
+        self, *, group: str = "all", page: int = 0, user_id: int | None = None
+    ) -> Screen:
+        return screen_builders.build_projects_screen(self, group=group, page=page, user_id=user_id)
 
     def build_sessions_screen(
         self, chat_id: int, thread_id: int, *, page: int = 0, user_id: int | None = None
@@ -253,11 +255,15 @@ class BridgeController:
     async def get_available_models(self) -> list[ModelChoice]:
         return await screen_builders.get_available_models(self)
 
-    async def build_models_screen(self, chat_id: int, thread_id: int) -> Screen:
-        return await screen_builders.build_models_screen(self, chat_id, thread_id)
+    async def build_models_screen(
+        self, chat_id: int, thread_id: int, *, user_id: int | None = None
+    ) -> Screen:
+        return await screen_builders.build_models_screen(self, chat_id, thread_id, user_id=user_id)
 
-    async def build_efforts_screen(self, chat_id: int, thread_id: int) -> Screen:
-        return await screen_builders.build_efforts_screen(self, chat_id, thread_id)
+    async def build_efforts_screen(
+        self, chat_id: int, thread_id: int, *, user_id: int | None = None
+    ) -> Screen:
+        return await screen_builders.build_efforts_screen(self, chat_id, thread_id, user_id=user_id)
 
     async def _fetch_quota_rows(self) -> list[QuotaRow]:
         if self._quota_fetcher is not None:
@@ -307,7 +313,9 @@ class BridgeController:
         is_owner = self.auth.is_owner(uid)
         text = str(msg.get("text") or msg.get("caption") or "").strip()
         if is_owner and self.oauth.is_active(chat_id, thread_id) and text:
-            await oauth_handlers.handle_oauth_reply(self, msg, chat_id, thread_id, text)
+            await oauth_handlers.handle_oauth_reply(
+                self, msg, chat_id, thread_id, text, user_id=uid
+            )
             return
         photos: list[Any] = raw_p if isinstance(raw_p := msg.get("photo"), list) else []
         doc: dict[str, Any] | None = (
@@ -333,15 +341,17 @@ class BridgeController:
             ):
                 return
         if text and not photos and doc is None:
-            if await dispatch_question_custom_input(self, chat_id, thread_id, text):
+            if await dispatch_question_custom_input(self, chat_id, thread_id, text, user_id=uid):
                 return
-            if is_owner and await dispatch_draft_input(self, chat_id, thread_id, text):
+            if is_owner and await dispatch_draft_input(self, chat_id, thread_id, text, user_id=uid):
                 return
         if text or photos or doc is not None:
             self.active_questions.pop((chat_id, thread_id), None)
             if is_owner and self.store.get(chat_id, thread_id) is None:
                 self.pending_prompts[(chat_id, thread_id)] = (text, photos, doc)
-                screen = render_unassigned_prompt(text, has_photo=bool(photos or doc))
+                screen = render_unassigned_prompt(
+                    text, has_photo=bool(photos or doc), locale=self.locale_for(uid)
+                )
                 await self.send_screen(chat_id, thread_id, screen)
                 return
             await self.submit_prompt(chat_id, thread_id, text, photos, document=doc, user_id=uid)
@@ -392,9 +402,16 @@ class BridgeController:
         )
 
     async def launch_blank_draft(
-        self, chat_id: int, thread_id: int, msg_id: int | None
+        self,
+        chat_id: int,
+        thread_id: int,
+        msg_id: int | None,
+        *,
+        user_id: int | None = None,
     ) -> SessionRecord:
-        return await session_service.launch_blank_draft(self, chat_id, thread_id, msg_id)
+        return await session_service.launch_blank_draft(
+            self, chat_id, thread_id, msg_id, user_id=user_id
+        )
 
     async def flush_pending_prompt(
         self, chat_id: int, thread_id: int, *, user_id: int | None = None
@@ -404,17 +421,20 @@ class BridgeController:
                 chat_id, thread_id, pending[0], pending[1], document=pending[2], user_id=user_id
             )
 
-    async def cancel_turn(self, chat_id: int, thread_id: int) -> None:
+    async def cancel_turn(
+        self, chat_id: int, thread_id: int, *, user_id: int | None = None
+    ) -> None:
         rec = self.store.get(chat_id, thread_id)
+        loc = self.locale_for(user_id if user_id is not None else (rec.user_id if rec else None))
         if rec is None or not self.is_turn_active(chat_id, thread_id):
             await send_topic_message(
-                self.tg, chat_id, "⚪ <b>Активного хода нет</b>", thread_id=thread_id
+                self.tg, chat_id, t("common.no_active_turn", locale=loc), thread_id=thread_id
             )
             return
         target = self.guest_acp if self.guest_acp and self.is_guest_user(rec.user_id) else self.acp
         await target.cancel(rec.session_id)
         await send_topic_message(
-            self.tg, chat_id, "🚫 <b>Останавливаю ход</b>", thread_id=thread_id
+            self.tg, chat_id, t("common.stopping_turn", locale=loc), thread_id=thread_id
         )
 
     async def close_current_session(self, chat_id: int, thread_id: int) -> bool:

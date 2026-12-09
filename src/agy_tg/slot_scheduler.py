@@ -11,13 +11,10 @@ import structlog
 
 from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import AcpSessionInfo
+from agy_tg.i18n import t
 from agy_tg.worker_pool import WorkerPool
 
 log = structlog.get_logger(__name__)
-
-_GUEST_DISABLED_MSG = "Гостевой контур отключён администратором (AGY_TG_GUEST_ENABLED=false)."
-_GUEST_DUP_QUEUE_MSG = "Ваш предыдущий запрос ещё в очереди. Дождитесь завершения."
-_GUEST_QUEUE_FULL_MSG = "Очередь гостей заполнена. Попробуйте через пару минут."
 
 
 class SlotScheduler:
@@ -97,6 +94,7 @@ class SlotScheduler:
         active_ids: set[str],
         preferred_evict: str | None = None,
         preferred_bound_elsewhere: bool = False,
+        locale: str = "en",
     ) -> AcpSessionInfo:
         cap = await self._make_room_for_admin(
             active_ids=active_ids,
@@ -113,6 +111,7 @@ class SlotScheduler:
             preferred_evict=preferred_evict,
             preferred_bound_elsewhere=preferred_bound_elsewhere,
             max_workers_override=cap,
+            locale=locale,
         )
 
     async def acquire_admin_resume(
@@ -124,6 +123,7 @@ class SlotScheduler:
         active_ids: set[str],
         preferred_evict: str | None = None,
         preferred_bound_elsewhere: bool = False,
+        locale: str = "en",
     ) -> AcpSessionInfo | None:
         if self.admin_pool.is_loaded(session_id):
             return await self.admin_pool.acquire_resume(
@@ -133,6 +133,7 @@ class SlotScheduler:
                 active_ids=active_ids,
                 preferred_evict=preferred_evict,
                 preferred_bound_elsewhere=preferred_bound_elsewhere,
+                locale=locale,
             )
         cap = await self._make_room_for_admin(
             active_ids=active_ids,
@@ -147,6 +148,7 @@ class SlotScheduler:
             preferred_evict=preferred_evict,
             preferred_bound_elsewhere=preferred_bound_elsewhere,
             max_workers_override=cap,
+            locale=locale,
         )
 
     @asynccontextmanager
@@ -156,14 +158,15 @@ class SlotScheduler:
         *,
         active_ids_fn: Callable[[], set[str]],
         on_queued: Callable[[int], Awaitable[None]] | None = None,
+        locale: str = "en",
     ) -> AsyncIterator[WorkerPool]:
         """Serialize guest turns via FIFO queue and claim the shared guest worker slot."""
         if not self.guest_enabled or self.guest_pool is None:
-            raise RuntimeError(_GUEST_DISABLED_MSG)
+            raise RuntimeError(t("guest.disabled_err", locale=locale))
         if user_id in self._guest_queue:
-            raise RuntimeError(_GUEST_DUP_QUEUE_MSG)
+            raise RuntimeError(t("guest.dup_queue_err", locale=locale))
         if len(self._guest_queue) >= self._max_guest_queue:
-            raise RuntimeError(_GUEST_QUEUE_FULL_MSG)
+            raise RuntimeError(t("guest.queue_full_err", locale=locale))
         self._guest_queue.append(user_id)
         notified = False
         try:

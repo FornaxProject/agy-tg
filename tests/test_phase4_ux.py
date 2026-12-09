@@ -128,7 +128,7 @@ def test_quota_overlap_guard_and_guest_summary(tmp_path: Path) -> None:
     assert summary.total_5h_pct == pytest.approx(2.5)
     assert len(summary.entries) == 1
     html, _kb = render_quota_screen(rows, guest_summary=summary)
-    assert "Расход гостей" in html and "Bob" in html and "2.5%" in html
+    assert "Guest usage" in html and "Bob" in html and "2.5%" in html
 
 
 @pytest.mark.asyncio

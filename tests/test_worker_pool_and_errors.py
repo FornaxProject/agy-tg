@@ -201,7 +201,7 @@ async def test_active_turns_protected_from_eviction(tmp_path: Path) -> None:
         await ctrl.submit_prompt(-1001, 20, "work 2", [])
         await asyncio.gather(acp.started[r1.session_id].wait(), acp.started[r2.session_id].wait())
 
-        with pytest.raises(RuntimeError, match="Все слоты агента заняты"):
+        with pytest.raises(RuntimeError, match="All agent slots are busy"):
             await ctrl.open_new_session(-1001, 30, str(tmp_path / "dev/p2"), (), announce=False)
         assert acp.closed == []
         assert acp.live == {r1.session_id, r2.session_id}
@@ -243,5 +243,5 @@ async def test_callback_error_fallback_sends_topic_message_when_cb_already_answe
     sent = [p for m, p in calls if m == "sendMessage"]
     assert len(sent) == 1
     assert sent[0]["message_thread_id"] == 77
-    assert "Не удалось выполнить действие" in sent[0]["text"]
+    assert "Action failed" in sent[0]["text"]
     assert "boom &lt;tag&gt;" in sent[0]["text"]

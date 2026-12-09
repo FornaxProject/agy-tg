@@ -92,7 +92,10 @@ def test_markdown_html_renders_file_links_alerts_and_tables() -> None:
     assert "file://" not in html
     assert "📎 <code>scan.png</code>" in html
     assert "🖼 <i>Предпросмотр</i>" in html
-    assert "<blockquote>ℹ️ <b>Примечание</b>\nПроверка алерта</blockquote>" in html
+    assert "<blockquote>ℹ️ <b>Note</b>\nПроверка алерта</blockquote>" in html
+    assert "<blockquote>ℹ️ <b>Примечание</b>\nПроверка алерта</blockquote>" in md_to_tg_html(
+        src, locale="ru"
+    )
     assert "<pre>" in html and "1466x918" in html
 
 
@@ -119,13 +122,13 @@ def test_discover_and_render_artifacts(tmp_path: Path) -> None:
 
     screen_html, kb = render_artifacts_screen(items)
     assert "plan.md" in screen_html and "План релиза" in screen_html
-    assert any("👀 Читать" in btn["text"] for row in kb["inline_keyboard"] for btn in row)
+    assert any("👀 Read" in btn["text"] for row in kb["inline_keyboard"] for btn in row)
 
     plan_item = next(i for i in items if i.name == "plan.md")
     card_html, card_kb = render_artifact_card(plan_item, 0)
-    assert "План ожидает одобрения" in card_html
+    assert "Plan awaiting approval" in card_html
     flat = [btn["text"] for row in card_kb["inline_keyboard"] for btn in row]
-    assert "✅ Одобрить (ДА)" in flat and "✏️ Замечания" in flat
+    assert "✅ Approve (YES)" in flat and "✏️ Revisions" in flat
 
 
 @pytest.mark.asyncio

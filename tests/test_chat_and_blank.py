@@ -62,10 +62,10 @@ def test_parse_name_and_description_and_wizard_screens() -> None:
 
     draft = ProjectDraft(group="infra", template="python-bot", refs=["libs/tg-kit"])
     t_inc, kb_inc = render_blank_wizard(draft)
-    assert "инкубатора" in t_inc
+    assert "incubator" in t_inc.lower()
     _assert_limits(kb_inc)
     assert any(
-        b.get("style") == "primary" and "инкубатор" in b["text"].lower()
+        b.get("style") == "primary" and "incubator" in b["text"].lower()
         for row in kb_inc["inline_keyboard"]
         for b in row
     )
@@ -159,7 +159,7 @@ async def test_unassigned_chat_and_blank_scaffold_and_incubator_flows(tmp_path: 
         try:
             # 1. Empty DM -> mode picker -> 'chat' opens scratch session and flushes prompt.
             await ctrl.handle_update(_msg_upd(777, "Что такое WAL?"))
-            assert "Куда направить сообщение?" in calls[-1][1]["text"]
+            assert "Where should this message go?" in calls[-1][1]["text"]
             await ctrl.handle_update(_cb_upd(777, CB_UNASSIGNED.encode("chat"), mid=1))
             await asyncio.sleep(0.05)
             assert acp.sessions[0]["mode"] == "chat"

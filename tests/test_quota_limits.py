@@ -184,11 +184,11 @@ async def test_10pct_5h_and_weekly_limits_with_auto_reset_and_admin_override(
 
             await ctrl.handle_update(_dm("turn 3 blocked 5h"))
             await asyncio.sleep(0.03)
-            assert len(acp.prompts) == 2 and "5-часовой лимит" in calls[-1][1]["text"]
+            assert len(acp.prompts) == 2 and "5-hour quota" in calls[-1][1]["text"]
 
             await ctrl.handle_update(_dm("turn 4 blocked 7d"))
             await asyncio.sleep(0.03)
-            assert len(acp.prompts) == 2 and "недельный лимит" in calls[-1][1]["text"]
+            assert len(acp.prompts) == 2 and "weekly quota" in calls[-1][1]["text"]
 
             await ctrl.handle_update(
                 {

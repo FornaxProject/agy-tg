@@ -95,27 +95,28 @@ def check_guest_quota(
     rows: list[QuotaRow],
     user_store: UserStore,
     now: datetime | None = None,
+    tz_name: str = "UTC",
+    locale: str = "en",
 ) -> QuotaCheckResult:
     """Verify user has not exhausted their 5h or weekly share of the model's quota group."""
     by_id = _index_buckets(rows)
     b5, bw = bucket_ids_for_model(model_id)
     before: dict[str, QuotaRow] = {}
     checks = (
-        (b5, user.limit_5h_pct, "5-часовой"),
-        (bw, user.limit_weekly_pct, "недельный"),
+        (b5, user.limit_5h_pct, t("quota.window_5h_adj", locale=locale)),
+        (bw, user.limit_weekly_pct, t("quota.window_7d_adj", locale=locale)),
     )
     for bid, limit_pct, label in checks:
         row = by_id.get(bid)
         if row is None:
             continue
         before[bid] = row
-        reset_str = escape_html(row.format_reset_msk(now=now))
+        reset_str = escape_html(row.format_reset(now=now, tz_name=tz_name, locale=locale))
         if row.fraction <= 0.0:
             return QuotaCheckResult(
                 allowed=False,
-                reason_html=(
-                    f"⏳ <b>Общий {label} лимит аккаунта исчерпан</b>\n\n"
-                    f"Сброс: <code>{reset_str}</code>"
+                reason_html=t(
+                    "quota.shared_exhausted", locale=locale, window=label, reset=reset_str
                 ),
                 before_buckets=before,
             )
@@ -126,10 +127,13 @@ def check_guest_quota(
         if used_pct >= limit_pct:
             return QuotaCheckResult(
                 allowed=False,
-                reason_html=(
-                    f"⏳ <b>Исчерпан ваш {label} лимит</b>\n\n"
-                    f"Использовано: <code>{used_pct:.1f}% / {limit_pct:.0f}%</code>\n"
-                    f"Сброс: <code>{reset_str}</code>"
+                reason_html=t(
+                    "quota.personal_exhausted",
+                    locale=locale,
+                    window=label,
+                    used=used_pct,
+                    limit=limit_pct,
+                    reset=reset_str,
                 ),
                 before_buckets=before,
             )
@@ -207,7 +211,7 @@ def render_guest_quota_html(
     *,
     now: datetime | None = None,
     tz_name: str = "UTC",
-    locale: str = "ru",
+    locale: str = "en",
 ) -> str:
     """Render a guest's personal 5h/7d quota card without exposing global pool details."""
     by_id = _index_buckets(rows)

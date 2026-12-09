@@ -12,6 +12,7 @@ from urllib.parse import unquote
 import structlog
 
 from agy_tg.config import Settings
+from agy_tg.i18n import t
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.markup import InlineKeyboardBuilder
@@ -171,21 +172,20 @@ async def send_photo_batch(
     *,
     thread_id: int = 0,
     originals_cb: str | None = None,
+    locale: str = "en",
 ) -> int:
     """Send 1..10 images as Telegram photo(s) with an optional Originals button."""
     valid = [p for p in photos[:10] if 0 < p.stat().st_size <= MAX_PHOTO_BYTES]
     if not valid:
         return 0
+    btn_label = (
+        t("artifacts.btn_originals_many", locale=locale, count=len(valid))
+        if len(valid) > 1
+        else t("artifacts.btn_originals_one", locale=locale)
+    )
     kb = (
         InlineKeyboardBuilder()
-        .row(
-            InlineKeyboardBuilder.callback_button(
-                f"📎 Оригиналы без сжатия ({len(valid)})"
-                if len(valid) > 1
-                else "📎 Оригинал без сжатия",
-                originals_cb,
-            )
-        )
+        .row(InlineKeyboardBuilder.callback_button(btn_label, originals_cb))
         .build()
         if originals_cb
         else None
@@ -228,7 +228,7 @@ async def send_photo_batch(
     if kb is not None:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
-            "text": "🖼 <i>Превью отправлены со сжатием Telegram.</i>",
+            "text": t("artifacts.preview_compressed_note", locale=locale),
             "parse_mode": "HTML",
             "reply_markup": kb,
         }

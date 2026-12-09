@@ -56,7 +56,7 @@ def test_main_menu_styles_and_states() -> None:
         is_busy=False,
         thread_id=0,
     )
-    assert "Antigravity · агент" in text_idle
+    assert "Antigravity · Bridge" in text_idle
     assert kb_idle["inline_keyboard"][0][0]["style"] == "primary"
     _assert_button_limits(kb_idle)
 
@@ -68,7 +68,7 @@ def test_main_menu_styles_and_states() -> None:
         thread_id=42,
         stop_cb="x:100:42",
     )
-    assert "Топик #42" in text_active
+    assert "Topic #42" in text_active
     assert kb_active["inline_keyboard"][0][0]["style"] == "danger"
     assert kb_active["inline_keyboard"][-1][-1]["style"] == "danger"
     assert any(
@@ -90,10 +90,10 @@ def test_projects_pagination_and_group_filter() -> None:
     nav_texts = [b["text"] for row in kb_p0["inline_keyboard"] for b in row]
     assert "▶️" in nav_texts
     assert "1/5" in nav_texts
-    assert "↩️ Назад" in nav_texts
+    assert "↩️ Back" in nav_texts
 
     text_infra, kb_infra = render_projects_screen(projects, group="infra", page=0)
-    assert "Группа infra" in text_infra
+    assert "Group infra" in text_infra
     assert "(10)" in text_infra
     _assert_button_limits(kb_infra)
 
@@ -114,7 +114,7 @@ def test_models_efforts_sessions_close_and_quota_screens() -> None:
         _sample_record(f"sid-{i}", f"/proj/oss/very-long-repository-name-{i}") for i in range(8)
     ]
     text_s, kb_s = render_sessions_screen(Path("/proj"), recs, recs[0], page=0)
-    assert "📋 <b>Последние сессии</b>" in text_s
+    assert "📋 <b>Recent sessions</b>" in text_s
     _assert_button_limits(kb_s)
     assert not kb_s["inline_keyboard"][0][0]["text"].startswith("↩️")
 
@@ -128,10 +128,14 @@ def test_models_efforts_sessions_close_and_quota_screens() -> None:
         QuotaRow("Gemini", "Weekly", 20, "2026-12-07T08:15:00Z"),
         QuotaRow("Claude", "Weekly", 10, "2027-01-02T05:00:00Z"),
     ]
-    q_text, q_kb = render_quota_screen(rows, now=now)
+    q_text, q_kb = render_quota_screen(rows, now=now, tz_name="Europe/Moscow", locale="ru")
     assert "сегодня 15:30" in q_text
     assert "завтра 11:15" in q_text
     assert "02.01.2027 08:00" in q_text
     assert q_kb["inline_keyboard"][0][0]["style"] == "primary"
     _assert_button_limits(q_kb)
-    assert "Обновлено в 13:00" in format_quota_html(rows, now=now)
+    assert "Обновлено в 13:00" in format_quota_html(
+        rows, now=now, tz_name="Europe/Moscow", locale="ru"
+    )
+    q_en = format_quota_html(rows, now=now, tz_name="UTC", locale="en")
+    assert "today 12:30" in q_en and "Updated at 10:00" in q_en

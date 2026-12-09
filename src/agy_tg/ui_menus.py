@@ -14,13 +14,13 @@ from agy_tg.quota_guard import GuestUsageSummary
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.markup import CallbackCodec, InlineKeyboardBuilder, escape_html
 
-BTN_MENU = "☰ Меню"
-BTN_PROJECT = "📁 Проект"
-BTN_MODEL = "🧠 Модель"
-BTN_QUOTA = "📊 Квоты"
+BTN_MENU = t("reply.menu", locale="ru")
+BTN_PROJECT = t("reply.project", locale="ru")
+BTN_MODEL = t("reply.model", locale="ru")
+BTN_QUOTA = t("reply.quota", locale="ru")
 
 
-def reply_keyboard(locale: str = "ru") -> dict[str, Any]:
+def reply_keyboard(locale: str = "en") -> dict[str, Any]:
     """Return localized 2x2 owner reply keyboard."""
     return {
         "keyboard": [
@@ -32,7 +32,7 @@ def reply_keyboard(locale: str = "ru") -> dict[str, Any]:
     }
 
 
-def guest_reply_keyboard(locale: str = "ru") -> dict[str, Any]:
+def guest_reply_keyboard(locale: str = "en") -> dict[str, Any]:
     """Return localized 1x2 guest reply keyboard."""
     return {
         "keyboard": [
@@ -75,9 +75,9 @@ def styled_btn(
     return btn
 
 
-def back_row() -> list[dict[str, str]]:
+def back_row(*, locale: str = "en") -> list[dict[str, str]]:
     """Standard single-button navigation row returning to the main menu."""
-    return [styled_btn("↩️ Назад", CB_NAV.encode("menu"))]
+    return [styled_btn(t("menu.back", locale=locale), CB_NAV.encode("menu"))]
 
 
 def resolve_model_name(model_id: str, models: list[ModelChoice]) -> str:
@@ -88,12 +88,12 @@ def resolve_model_name(model_id: str, models: list[ModelChoice]) -> str:
     return model_id
 
 
-def session_display_label(projects_root: Path, rec: SessionRecord) -> str:
+def session_display_label(projects_root: Path, rec: SessionRecord, *, locale: str = "en") -> str:
     """Return concise human label for a project, general chat, guest, or blank session."""
     if rec.mode in ("chat", "guest", "guest_shell"):
-        return rec.title or "💬 Просто чат"
+        return rec.title or t("menu.chat_label", locale=locale)
     if rec.mode == "blank":
-        return "✨ Бланк-инкубатор"
+        return t("menu.blank_label", locale=locale)
     return label_cwd(projects_root, rec.cwd)
 
 
@@ -108,7 +108,7 @@ def render_main_menu(
     is_owner: bool = True,
     admin_cb: str | None = None,
     is_pinned: bool = False,
-    locale: str = "ru",
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build main status card and role-scoped action keyboard for a chat or topic."""
     lines = [t("menu.title", locale=locale), ""]
@@ -246,10 +246,11 @@ def render_quota_screen(
     *,
     now: datetime | None = None,
     guest_summary: GuestUsageSummary | None = None,
-    locale: str = "ru",
+    tz_name: str = "UTC",
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build quota card with optional guest consumption summary, Refresh, and Back buttons."""
-    text = format_quota_html(rows, now=now)
+    text = format_quota_html(rows, now=now, tz_name=tz_name, locale=locale)
     if guest_summary is not None and guest_summary.entries:
         g_lines = [
             "",
@@ -276,7 +277,7 @@ def render_quota_screen(
     return text, kb.build()
 
 
-def render_guest_quota_screen(html_text: str, *, locale: str = "ru") -> tuple[str, dict[str, Any]]:
+def render_guest_quota_screen(html_text: str, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
     """Build guest personal quota card with Refresh and Back buttons."""
     kb = InlineKeyboardBuilder()
     kb.row(
@@ -286,7 +287,7 @@ def render_guest_quota_screen(html_text: str, *, locale: str = "ru") -> tuple[st
     return html_text, kb.build()
 
 
-def render_quota_error(exc: Exception, *, locale: str = "ru") -> tuple[str, dict[str, Any]]:
+def render_quota_error(exc: Exception, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
     """Build quota error card with Retry and Back buttons."""
     text = f"{t('quota.error_title', locale=locale)}\n\n<code>{escape_html(str(exc))}</code>"
     kb = InlineKeyboardBuilder()
@@ -297,7 +298,7 @@ def render_quota_error(exc: Exception, *, locale: str = "ru") -> tuple[str, dict
     return text, kb.build()
 
 
-def render_close_confirm(project_label: str, *, locale: str = "ru") -> tuple[str, dict[str, Any]]:
+def render_close_confirm(project_label: str, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
     """Build confirmation screen before unbinding a chat/topic session."""
     title = t("common.close_confirm_title", locale=locale)
     body = t("common.close_confirm_body", locale=locale, label=escape_html(project_label))

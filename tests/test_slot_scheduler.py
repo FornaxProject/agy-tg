@@ -186,6 +186,6 @@ async def test_guest_fail_closed_when_guest_acp_disabled(tmp_path: Path) -> None
                 }
             )
             assert admin_acp.live == set()
-            assert "Гостевой контур отключён" in calls[-1][1]["text"]
+            assert "Guest contour is disabled" in calls[-1][1]["text"]
     finally:
         store.close()

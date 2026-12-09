@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from agy_tg.i18n import t
 from agy_tg.markdown_html import chunk_markdown, md_to_tg_html
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.markup import InlineKeyboardBuilder, escape_html
@@ -34,6 +35,7 @@ def render_status_html(
     steps: list[str],
     preview: str,
     focus: str = "",
+    locale: str = "en",
 ) -> str:
     """Build compact live-progress card without raw technical tool names."""
     header = (
@@ -50,12 +52,15 @@ def render_status_html(
         snippet = preview.strip()[-500:]
         parts.append(f"<i>{escape_html(snippet)}</i>")
     elif not focus.strip() and not steps:
-        parts.append("<i>Работаю…</i>")
+        parts.append(t("turn.working", locale=locale))
     return "\n\n".join(parts)
 
 
-def stop_keyboard(stop_cb: str) -> dict[str, Any]:
-    btn = {**InlineKeyboardBuilder.callback_button("🚫 Стоп", stop_cb), "style": "danger"}
+def stop_keyboard(stop_cb: str, *, locale: str = "en") -> dict[str, Any]:
+    btn = {
+        **InlineKeyboardBuilder.callback_button(t("menu.stop", locale=locale), stop_cb),
+        "style": "danger",
+    }
     return {"inline_keyboard": [[btn]]}
 
 
@@ -131,17 +136,18 @@ async def send_markdown_reply(
     footer_html: str,
     *,
     thread_id: int = 0,
+    locale: str = "en",
 ) -> None:
     """Send agent response chunked cleanly, attaching .md file when very long."""
-    body = markdown_text.strip() or "(пустой ответ)"
+    body = markdown_text.strip() or t("turn.empty_reply", locale=locale)
     if len(body) > 12000:
         summary = (
-            md_to_tg_html(body[:3000])
-            + "\n\n📎 <i>Полный ответ приложен файлом.</i>\n"
+            md_to_tg_html(body[:3000], locale=locale)
+            + f"\n\n{t('turn.full_reply_note', locale=locale)}\n"
             + footer_html
         )
         await send_topic_message(client, chat_id, summary, thread_id=thread_id)
-        form = {"chat_id": str(chat_id), "caption": "Полный ответ агента"}
+        form = {"chat_id": str(chat_id), "caption": t("turn.full_reply_caption", locale=locale)}
         if thread_id > 0:
             form["message_thread_id"] = str(thread_id)
         await client.upload_file(
@@ -153,7 +159,7 @@ async def send_markdown_reply(
 
     chunks = chunk_markdown(body, max_len=3400)
     for idx, chunk in enumerate(chunks):
-        rendered = md_to_tg_html(chunk)
+        rendered = md_to_tg_html(chunk, locale=locale)
         if idx == len(chunks) - 1 and footer_html:
             rendered = f"{rendered}\n\n{footer_html}"
         await send_topic_message(client, chat_id, rendered, thread_id=thread_id)

@@ -5,56 +5,43 @@ from __future__ import annotations
 import contextlib
 from pathlib import Path
 
+from agy_tg.i18n import t
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 
 PROJECT_GROUPS: tuple[str, ...] = ("home", "infra", "oss", "dev", "biz")
 
-OWNER_COMMANDS: tuple[dict[str, str], ...] = (
-    {"command": "start", "description": "Главное меню"},
-    {"command": "chat", "description": "Просто чат без проекта"},
-    {"command": "blank", "description": "Создать проект-бланк"},
-    {"command": "new", "description": "Новая сессия и выбор проекта"},
-    {"command": "sessions", "description": "Список и переключение сессий"},
-    {"command": "artifacts", "description": "Артефакты и файлы сессии"},
-    {"command": "model", "description": "Выбор модели"},
-    {"command": "effort", "description": "Уровень мышления"},
-    {"command": "quota", "description": "Остатки квот и сброс"},
-    {"command": "access", "description": "Доступ, гости и OAuth"},
-    {"command": "cancel", "description": "Остановить текущий ход"},
-    {"command": "close", "description": "Закрыть сессию топика"},
+_OWNER_COMMAND_NAMES: tuple[str, ...] = (
+    "start",
+    "chat",
+    "blank",
+    "new",
+    "sessions",
+    "artifacts",
+    "model",
+    "effort",
+    "quota",
+    "access",
+    "cancel",
+    "close",
 )
 
-GUEST_HELP_HTML = """💬 <b>AI-ассистент</b>
 
-Просто напишите вопрос или отправьте фото/документ в чат.
+def owner_commands(locale: str = "en") -> list[dict[str, str]]:
+    """Build localized Telegram slash command list for the bot owner."""
+    return [
+        {"command": name, "description": t(f"commands.cmd_{name}", locale=locale)}
+        for name in _OWNER_COMMAND_NAMES
+    ]
 
-<b>Команды:</b>
-• /start — главное меню
-• /chat — начать новый диалог
-• /sessions — переключение между вашими диалогами
-• /artifacts — созданные файлы и артефакты
-• /cancel — остановить текущий ответ
-• /close — закрыть текущий диалог (останется в истории)"""
 
-HELP_HTML = """🚀 <b>Antigravity · агент</b>
+def help_html(*, is_guest: bool = False, locale: str = "en") -> str:
+    """Return localized HTML help message for owner or guest."""
+    return t("commands.guest_help" if is_guest else "commands.owner_help", locale=locale)
 
-Управление — через <b>нижнюю панель</b> и <b>меню /start</b> (1 топик = 1 независимая сессия).
-Режим: <b>Turbo (без sandbox)</b> + строгое соблюдение <b>RULE_ZERO</b>.
 
-<b>Команды (если удобнее текстом):</b>
-• /start — главное меню и быстрая панель
-• /chat — просто чат без привязки к проекту
-• /blank — мастер «Проект-бланк» с референсами
-• /new <code>[проект] [ref:ориентир]</code> — выбор или смена проекта
-• /sessions — последние сессии и переключение
-• /artifacts — артефакты и файлы текущей сессии
-• /model · /effort — модель и уровень мышления
-• /quota — остатки квот и сброс
-• /cancel — остановить текущий ход
-• /close — закрыть сессию топика
-
-<i>Можно отправлять фото (в том числе файлом без сжатия), PDF/документы
-и слэш-команды агента (/plan, /fix); /start агенту — кнопкой в меню.</i>"""
+OWNER_COMMANDS: tuple[dict[str, str], ...] = tuple(owner_commands("en"))
+GUEST_HELP_HTML: str = help_html(is_guest=True, locale="en")
+HELP_HTML: str = help_html(is_guest=False, locale="en")
 
 
 def discover_projects(projects_root: Path) -> list[str]:
@@ -87,9 +74,11 @@ def label_cwd(projects_root: Path, cwd: str) -> str:
     return Path(cwd).name or cwd
 
 
-async def sync_owner_commands(tg: TelegramClient, owner_id: int | None) -> None:
+async def sync_owner_commands(
+    tg: TelegramClient, owner_id: int | None, *, locale: str = "en"
+) -> None:
     """Register the full admin slash menu for owner DM and supergroups only."""
-    cmds = list(OWNER_COMMANDS)
+    cmds = owner_commands(locale)
     if owner_id is not None and owner_id > 0:
         with contextlib.suppress(TelegramApiError):
             await tg.call_method(

@@ -16,6 +16,7 @@ import structlog
 from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import PromptResult
 from agy_tg.config import Settings
+from agy_tg.i18n import t
 from agy_tg.oauth_flow import is_auth_error
 from agy_tg.questions import (
     QuestionItem,
@@ -57,6 +58,7 @@ async def build_prompt_blocks(
     photos: list[Any],
     document: dict[str, Any] | None = None,
     upload_dir: Path | None = None,
+    locale: str = "en",
 ) -> list[dict[str, Any]]:
     """Convert Telegram text, optional photo, and optional document into ACP blocks."""
     blocks: list[dict[str, Any]] = []
@@ -72,7 +74,7 @@ async def build_prompt_blocks(
     if document is not None:
         target_dir = upload_dir or (settings.scratch_dir / "uploads")
         kind, payload, mime = await download_incoming_document(
-            client, settings, document, target_dir
+            client, settings, document, target_dir, locale=locale
         )
         if kind == "image" and isinstance(payload, bytes):
             blocks.append(
@@ -86,7 +88,7 @@ async def build_prompt_blocks(
             blocks.append(
                 {
                     "type": "text",
-                    "text": f"[Пользователь прислал файл: {payload} (MIME: {mime})]",
+                    "text": t("turn.user_sent_file", locale=locale, payload=payload, mime=mime),
                 }
             )
     return blocks
@@ -124,6 +126,7 @@ async def run_agent_turn(
     on_turn_finished: Callable[[PromptResult | None], Awaitable[None]] | None = None,
     on_auth_error: Callable[[], Awaitable[None]] | None = None,
     is_guest: bool = False,
+    locale: str = "en",
 ) -> None:
     """Run one ACP turn with clean human status, interactive questions, and file delivery."""
     started = time.monotonic()
@@ -153,9 +156,10 @@ async def run_agent_turn(
             elapsed_sec=0.0,
             steps=[],
             preview="",
+            locale=locale,
         ),
         thread_id=thread_id,
-        reply_markup=stop_keyboard(stop_cb),
+        reply_markup=stop_keyboard(stop_cb, locale=locale),
     )
 
     async def _push_status() -> None:
@@ -178,8 +182,9 @@ async def run_agent_turn(
                     steps=checklist_steps,
                     preview=preview,
                     focus=focus_text,
+                    locale=locale,
                 ),
-                reply_markup=stop_keyboard(stop_cb),
+                reply_markup=stop_keyboard(stop_cb, locale=locale),
             )
         except TelegramApiError as exc:
             log.debug("status_edit_skipped", error=str(exc))
@@ -249,23 +254,19 @@ async def run_agent_turn(
         tail_text = "".join(current_chunks).strip()
         final_text = tail_text or "".join(all_chunks).strip()
         if not final_text and is_guest:
-            final_text = (
-                "⚠️ Ответ был прерван ограничением песочницы. "
-                "Попробуйте переформулировать запрос или повторить попытку."
-            )
+            final_text = t("turn.sandbox_aborted_empty", locale=locale)
         elif is_guest and not tail_text and final_text and not captured_questions:
-            final_text = (
-                f"{final_text}\n\n"
-                "⚠️ <i>Выполнение последнего шага было прервано ограничением песочницы.</i>"
-            )
+            final_text = f"{final_text}\n\n{t('turn.sandbox_aborted_tail', locale=locale)}"
         elif not final_text and res.stop_reason == "cancelled":
-            final_text = "🚫 Ход был остановлен."
+            final_text = t("turn.stopped", locale=locale)
 
         if captured_questions:
             if final_text and not _is_acp_question_fallback(final_text, captured_questions):
-                await send_markdown_reply(tg, chat_id, final_text, "", thread_id=thread_id)
-            qs = QuestionSession(items=tuple(captured_questions))
-            q_html, q_kb = render_question_screen(qs)
+                await send_markdown_reply(
+                    tg, chat_id, final_text, "", thread_id=thread_id, locale=locale
+                )
+            qs = QuestionSession(items=tuple(captured_questions), locale=locale)
+            q_html, q_kb = render_question_screen(qs, locale=locale)
             qs.message_id = await send_topic_message(
                 tg, chat_id, q_html, thread_id=thread_id, reply_markup=q_kb
             )
@@ -279,7 +280,9 @@ async def run_agent_turn(
             )
             return
 
-        await send_markdown_reply(tg, chat_id, final_text, footer, thread_id=thread_id)
+        await send_markdown_reply(
+            tg, chat_id, final_text, footer, thread_id=thread_id, locale=locale
+        )
         imgs, docs, arts = await deliver_turn_files(
             tg=tg,
             settings=settings,
@@ -290,6 +293,7 @@ async def run_agent_turn(
             created_artifacts=created_artifacts,
             on_register_originals=on_register_originals,
             is_guest=is_guest,
+            locale=locale,
         )
         log.info(
             "turn_completed",
@@ -312,7 +316,8 @@ async def run_agent_turn(
         await send_topic_message(
             tg,
             chat_id,
-            f"❌ <b>Ошибка агента</b>\n\n<code>{escape_html(str(exc)[:500])}</code>",
+            f"{t('turn.agent_error_title', locale=locale)}\n\n"
+            f"<code>{escape_html(str(exc)[:500])}</code>",
             thread_id=thread_id,
         )
         if on_auth_error is not None and is_auth_error(exc):

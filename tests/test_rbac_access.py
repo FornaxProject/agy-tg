@@ -205,9 +205,12 @@ async def test_dm_only_guests_anti_idor_and_enforced_model(tmp_path: Path) -> No
 
         _, guest_kb = ctrl.build_menu_screen(200, 0, user_id=200)
         btn_texts = [b["text"] for row in guest_kb["inline_keyboard"] for b in row]
-        assert not any(t in btn_texts for t in ("🧠 Модель", "📊 Квоты", "🔐 Доступ"))
+        assert not any(
+            t in btn_texts
+            for t in ("🧠 Model", "📊 Quotas", "🔐 Access", "🧠 Модель", "📊 Квоты", "🔐 Доступ")
+        )
         await ctrl.handle_update(_dm(200, "/model"))
-        assert "только администратору" in calls[-1][1]["text"]
+        assert "restricted to the administrator" in calls[-1][1]["text"]
         for forged in (
             CB_MODEL.encode(0),
             CB_ADMIN.encode("list", 0),

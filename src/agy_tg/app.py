@@ -14,6 +14,7 @@ from agy_tg.auth import AuthManager, redact_sensitive_tokens
 from agy_tg.commands import sync_owner_commands
 from agy_tg.config import Settings
 from agy_tg.handlers import BridgeController
+from agy_tg.i18n import normalize_locale, t
 from agy_tg.permission_guard import GuestPermissionGuard
 from agy_tg.quota import QuotaRow, fetch_quota, fetch_quota_cmd, format_quota_html
 from agy_tg.render import send_topic_message
@@ -70,7 +71,7 @@ async def _sync_identity(cfg: Settings, tg: TelegramClient, *, owner_id: int | N
         unchanged=report.unchanged,
         failed=report.failed,
     )
-    await sync_owner_commands(tg, owner_id)
+    await sync_owner_commands(tg, owner_id, locale=normalize_locale(cfg.locale))
 
 
 async def _quota_watchdog(
@@ -97,10 +98,16 @@ async def _quota_watchdog(
         if fresh:
             for r in fresh:
                 alerted.add((r.group, r.window, r.reset_iso))
+            owner_rec = auth.user_store.get_user(owner_id)
+            owner_loc = normalize_locale(
+                owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
+                default=cfg.locale,
+            )
             await send_topic_message(
                 tg,
                 owner_id,
-                "⚠️ <b>Низкий остаток квоты!</b>\n\n" + format_quota_html(rows),
+                f"{t('quota.low_alert_title', locale=owner_loc)}\n\n"
+                + format_quota_html(rows, tz_name=cfg.timezone, locale=owner_loc),
             )
 
 
@@ -131,7 +138,25 @@ async def run() -> None:
 
     store = SessionStore(cfg.db_path)
     user_store = UserStore(store.conn)
-    acp = AcpClient(cfg.agy_bin)
+
+    async def _sync_guest_bin_on_update(reason: str) -> None:
+        if reason not in ("stale_binary", "binary_updated"):
+            return
+        proc = await asyncio.create_subprocess_exec(
+            "sudo",
+            "-n",
+            "/usr/local/libexec/agy-guest-ctl",
+            "sync-bin",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(proc.wait(), timeout=30.0)
+        log.info("guest_bin_synced_on_update", reason=reason, returncode=proc.returncode)
+
+    acp = AcpClient(
+        cfg.agy_bin,
+        on_restart=_sync_guest_bin_on_update if cfg.guest_enabled else None,
+    )
     guest_acp: AcpClient | None = None
     guest_quota_fetcher = None
     if cfg.guest_enabled:

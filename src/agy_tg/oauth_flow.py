@@ -13,6 +13,7 @@ from pathlib import Path
 import structlog
 
 from agy_tg.config import Settings
+from agy_tg.i18n import t
 
 log = structlog.get_logger(__name__)
 
@@ -129,13 +130,19 @@ class OAuthLoginManager:
         return False
 
     async def start_login(
-        self, chat_id: int, thread_id: int, profile: str, *, ttl_sec: float = 300.0
+        self,
+        chat_id: int,
+        thread_id: int,
+        profile: str,
+        *,
+        ttl_sec: float = 300.0,
+        locale: str = "en",
     ) -> str:
         """Spawn `agy acp --login` for profile and return the Google OAuth PKCE URL."""
         if profile not in ("admin", "guest"):
             raise ValueError(f"Unknown OAuth profile: {profile}")
         if profile == "guest" and not self._cfg.guest_enabled:
-            raise RuntimeError("Гостевой контур отключён (AGY_TG_GUEST_ENABLED=false).")
+            raise RuntimeError(t("auth.guest_disabled_err", locale=locale))
         await self.cancel(chat_id, thread_id)
 
         cmd = self._admin_login_cmd if profile == "admin" else self._guest_login_cmd
@@ -148,7 +155,7 @@ class OAuthLoginManager:
         url = await self._read_oauth_url(proc, timeout=15.0)
         if url is None:
             await _terminate_proc(proc)
-            raise RuntimeError("Не удалось получить OAuth-ссылку от agy acp --login.")
+            raise RuntimeError(t("auth.oauth_no_url", locale=locale))
         self._pending[(chat_id, thread_id)] = _PendingOAuth(
             profile=profile, proc=proc, expires_at=self._clock() + ttl_sec
         )
@@ -174,19 +181,19 @@ class OAuthLoginManager:
         return None
 
     async def submit_code(
-        self, chat_id: int, thread_id: int, raw_input: str
+        self, chat_id: int, thread_id: int, raw_input: str, *, locale: str = "en"
     ) -> tuple[bool, str, str]:
         """Deliver pasted authorization code or redirect URL to stdin without logging it."""
         entry = self._pending.pop((chat_id, thread_id), None)
         if entry is None:
-            return False, "", "Нет активной сессии авторизации."
+            return False, "", t("auth.oauth_no_session", locale=locale)
         if self._clock() >= entry.expires_at or entry.proc.returncode is not None:
             await _terminate_proc(entry.proc)
-            return False, entry.profile, "Сессия входа истекла (TTL 5 мин). Запустите вход заново."
+            return False, entry.profile, t("auth.oauth_expired", locale=locale)
         payload = raw_input.strip()
         if not payload or entry.proc.stdin is None:
             await _terminate_proc(entry.proc)
-            return False, entry.profile, "Пустой код авторизации."
+            return False, entry.profile, t("auth.oauth_empty_code", locale=locale)
         try:
             entry.proc.stdin.write((payload + "\n").encode("utf-8"))
             await entry.proc.stdin.drain()
@@ -194,12 +201,16 @@ class OAuthLoginManager:
             _, _ = await asyncio.wait_for(entry.proc.communicate(), timeout=30.0)
         except TimeoutError:
             await _terminate_proc(entry.proc)
-            return False, entry.profile, "Превышено время ожидания подтверждения OAuth."
+            return False, entry.profile, t("auth.oauth_timeout", locale=locale)
         ok = entry.proc.returncode == 0
         log.info("oauth_login_finished", profile=entry.profile, ok=ok)
         if ok:
-            return True, entry.profile, "Авторизация успешно завершена."
-        return False, entry.profile, f"Авторизация не удалась (код выхода {entry.proc.returncode})."
+            return True, entry.profile, t("auth.oauth_success", locale=locale)
+        return (
+            False,
+            entry.profile,
+            t("auth.oauth_failed_rc", locale=locale, code=entry.proc.returncode),
+        )
 
     async def cancel(self, chat_id: int, thread_id: int) -> bool:
         """Terminate an in-progress login flow if present."""

@@ -10,6 +10,7 @@ from agy_tg.acp_types import AcpError
 from agy_tg.blank_callbacks import show_screen
 from agy_tg.commands import label_cwd
 from agy_tg.guest_models import enforce_guest_model, resolve_model_effort_for_user
+from agy_tg.i18n import t
 from agy_tg.pinned_status import refresh_pinned_status
 from agy_tg.project_blank import build_blank_prompt, scaffold_project
 from agy_tg.store import SessionRecord
@@ -34,6 +35,7 @@ async def open_new_session(
     user_id: int | None = None,
 ) -> SessionRecord:
     effective_uid = user_id if user_id is not None else (ctrl.auth.owner_id or 0)
+    loc = ctrl.locale_for(effective_uid)
     prev = ctrl.store.get(chat_id, thread_id)
     model, effort = resolve_model_effort_for_user(ctrl, prev, user_id)
     prev_sid = prev.session_id if prev else None
@@ -45,7 +47,7 @@ async def open_new_session(
     if ctrl.is_guest_user(user_id) and user_id is not None:
         g_mode = ctrl.guest_session_mode(user_id)
         async with ctrl.scheduler.guest_turn_slot(
-            user_id, active_ids_fn=ctrl.active_session_ids
+            user_id, active_ids_fn=ctrl.active_session_ids, locale=loc
         ) as gpool:
             info = await gpool.acquire_new(
                 cwd=cwd,
@@ -56,6 +58,7 @@ async def open_new_session(
                 active_ids=ctrl.active_session_ids(),
                 preferred_evict=prev_sid,
                 preferred_bound_elsewhere=bound_elsewhere,
+                locale=loc,
             )
     else:
         info = await ctrl.scheduler.acquire_admin_new(
@@ -67,6 +70,7 @@ async def open_new_session(
             active_ids=ctrl.active_session_ids(),
             preferred_evict=prev_sid,
             preferred_bound_elsewhere=bound_elsewhere,
+            locale=loc,
         )
     rec = ctrl.store.upsert(
         chat_id=chat_id,
@@ -103,6 +107,7 @@ async def open_chat_session(
     else:
         ctrl.cfg.scratch_dir.mkdir(parents=True, exist_ok=True)
         cwd = str(ctrl.cfg.scratch_dir)
+    loc = ctrl.locale_for(user_id)
     return await open_new_session(
         ctrl,
         chat_id,
@@ -110,23 +115,36 @@ async def open_chat_session(
         cwd,
         (),
         mode="chat",
-        title="💬 Просто чат",
+        title=t("menu.chat_label", locale=loc),
         announce=announce,
         user_id=user_id,
     )
 
 
 async def launch_blank_draft(
-    ctrl: BridgeController, chat_id: int, thread_id: int, msg_id: int | None
+    ctrl: BridgeController,
+    chat_id: int,
+    thread_id: int,
+    msg_id: int | None,
+    *,
+    user_id: int | None = None,
 ) -> SessionRecord:
     """Scaffold a new project (when slug is set) or open an incubator session."""
+    loc = ctrl.locale_for(user_id if user_id is not None else ctrl.auth.owner_id)
     draft = ctrl.get_or_create_draft(chat_id, thread_id)
     refs = tuple(str(ctrl.resolve_dir(r)) for r in draft.refs)
     is_scaffolded = bool(draft.slug)
     if is_scaffolded:
         dest = await scaffold_project(ctrl.cfg.projects_root, draft)
         rec = await open_new_session(
-            ctrl, chat_id, thread_id, str(dest), refs, mode="project", announce=False
+            ctrl,
+            chat_id,
+            thread_id,
+            str(dest),
+            refs,
+            mode="project",
+            announce=False,
+            user_id=user_id,
         )
     else:
         ctrl.cfg.scratch_dir.mkdir(parents=True, exist_ok=True)
@@ -137,14 +155,15 @@ async def launch_blank_draft(
             str(ctrl.cfg.scratch_dir),
             refs,
             mode="blank",
-            title="✨ Бланк-инкубатор",
+            title=t("menu.blank_label", locale=loc),
             announce=False,
+            user_id=user_id,
         )
-    prompt = build_blank_prompt(draft, is_scaffolded=is_scaffolded)
+    prompt = build_blank_prompt(draft, is_scaffolded=is_scaffolded, locale=loc)
     ctrl.drafts.pop((chat_id, thread_id), None)
-    body, kb = ctrl.build_menu_screen(chat_id, thread_id)
+    body, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=user_id)
     await show_screen(ctrl, chat_id, thread_id, msg_id, body, kb)
-    await ctrl.submit_prompt(chat_id, thread_id, prompt, [])
+    await ctrl.submit_prompt(chat_id, thread_id, prompt, [], user_id=user_id)
     return rec
 
 
@@ -179,9 +198,10 @@ async def resume_existing_session(
         if prev_sid is not None
         else False
     )
+    loc = ctrl.locale_for(user_id)
     if ctrl.is_guest_user(user_id) and user_id is not None:
         async with ctrl.scheduler.guest_turn_slot(
-            user_id, active_ids_fn=ctrl.active_session_ids
+            user_id, active_ids_fn=ctrl.active_session_ids, locale=loc
         ) as gpool:
             await gpool.acquire_resume(
                 session_id=target.session_id,
@@ -190,6 +210,7 @@ async def resume_existing_session(
                 active_ids=ctrl.active_session_ids(),
                 preferred_evict=prev_sid,
                 preferred_bound_elsewhere=bound_elsewhere,
+                locale=loc,
             )
     else:
         await ctrl.scheduler.acquire_admin_resume(
@@ -199,6 +220,7 @@ async def resume_existing_session(
             active_ids=ctrl.active_session_ids(),
             preferred_evict=prev_sid,
             preferred_bound_elsewhere=bound_elsewhere,
+            locale=loc,
         )
     rec = ctrl.store.upsert(
         chat_id=chat_id,
@@ -231,6 +253,7 @@ async def ensure_session(
             cwd=rec.cwd,
             extra_dirs=rec.extra_dirs,
             active_ids=ctrl.active_session_ids(),
+            locale=ctrl.locale_for(user_id),
         )
     except AcpError as exc:
         if is_worker_limit_error(exc):

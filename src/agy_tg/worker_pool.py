@@ -11,12 +11,9 @@ import structlog
 
 from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import AcpError, AcpSessionInfo
+from agy_tg.i18n import t
 
 log = structlog.get_logger(__name__)
-
-_BUSY_SLOTS_MSG = (
-    "Все слоты агента заняты активными ходами. Дождитесь завершения или нажмите «Стоп»."
-)
 
 
 def is_worker_limit_error(exc: Exception) -> bool:
@@ -93,6 +90,7 @@ class WorkerPool:
         preferred_evict: str | None = None,
         preferred_bound_elsewhere: bool = False,
         max_workers_override: int | None = None,
+        locale: str = "en",
     ) -> None:
         self.sync_epoch()
         cap = (
@@ -104,7 +102,15 @@ class WorkerPool:
             await self._evict_unlocked(preferred_evict, active_ids, reason="topic_switch")
         while len(self.loaded_sessions) >= cap:
             if not await self._evict_oldest_idle_unlocked(active_ids, reason="lru"):
-                raise RuntimeError(_BUSY_SLOTS_MSG)
+                raise RuntimeError(t("guest.busy_slots_err", locale=locale))
+
+    async def _restart_if_stale_idle_unlocked(self, active_ids: set[str]) -> None:
+        if active_ids:
+            return
+        is_stale = getattr(self._acp, "is_binary_stale", None)
+        if callable(is_stale) and is_stale():
+            await self._acp.restart(reason="binary_updated")
+            self.sync_epoch()
 
     async def acquire_new(
         self,
@@ -118,14 +124,17 @@ class WorkerPool:
         preferred_evict: str | None = None,
         preferred_bound_elsewhere: bool = False,
         max_workers_override: int | None = None,
+        locale: str = "en",
     ) -> AcpSessionInfo:
         """Reserve a worker slot and open a new ACP session (with 1x limit retry)."""
         async with self._lock:
+            await self._restart_if_stale_idle_unlocked(active_ids)
             await self._ensure_slot_unlocked(
                 active_ids=active_ids,
                 preferred_evict=preferred_evict,
                 preferred_bound_elsewhere=preferred_bound_elsewhere,
                 max_workers_override=max_workers_override,
+                locale=locale,
             )
             try:
                 info = await self._acp.new_session(
@@ -153,9 +162,11 @@ class WorkerPool:
         preferred_evict: str | None = None,
         preferred_bound_elsewhere: bool = False,
         max_workers_override: int | None = None,
+        locale: str = "en",
     ) -> AcpSessionInfo | None:
         """Ensure session_id is loaded via session/resume (with 1x limit retry)."""
         async with self._lock:
+            await self._restart_if_stale_idle_unlocked(active_ids)
             self.sync_epoch()
             if (
                 preferred_evict is not None
@@ -167,7 +178,9 @@ class WorkerPool:
                 self.touch(session_id)
                 return None
             await self._ensure_slot_unlocked(
-                active_ids=active_ids, max_workers_override=max_workers_override
+                active_ids=active_ids,
+                max_workers_override=max_workers_override,
+                locale=locale,
             )
             try:
                 info = await self._acp.resume_session(

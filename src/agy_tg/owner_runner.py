@@ -6,13 +6,20 @@ import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import structlog
+
+from agy_tg.acp_types import AcpError
+from agy_tg.i18n import t
 from agy_tg.questions import QuestionSession
 from agy_tg.render import send_topic_message
+from agy_tg.tg_kit.markup import escape_html
 from agy_tg.turn_runner import build_prompt_blocks, run_agent_turn, steer_prompt
 from agy_tg.ui_menus import session_display_label
 
 if TYPE_CHECKING:
     from agy_tg.handlers import BridgeController
+
+log = structlog.get_logger(__name__)
 
 
 async def submit_owner_prompt(
@@ -26,7 +33,24 @@ async def submit_owner_prompt(
     user_id: int | None = None,
 ) -> None:
     """Launch or steer an owner ACP turn and track active turn lifecycle."""
-    rec = await ctrl.ensure_session(chat_id, thread_id, user_id=user_id)
+    loc = ctrl.locale_for(user_id)
+    try:
+        rec = await ctrl.ensure_session(chat_id, thread_id, user_id=user_id)
+    except (AcpError, RuntimeError) as exc:
+        log.exception(
+            "owner_session_prepare_failed",
+            chat_id=chat_id,
+            thread_id=thread_id,
+            error=type(exc).__name__,
+        )
+        await send_topic_message(
+            ctrl.tg,
+            chat_id,
+            f"❌ <b>{t('common.session_error_title', locale=loc)}</b>\n"
+            f"<code>{escape_html(str(exc)[:300])}</code>",
+            thread_id=thread_id,
+        )
+        return
     blocks = await build_prompt_blocks(
         client=ctrl.tg,
         settings=ctrl.cfg,
@@ -34,15 +58,16 @@ async def submit_owner_prompt(
         photos=photos,
         document=document,
         upload_dir=ctrl.cfg.brain_root / rec.session_id / ".user_uploaded",
+        locale=loc,
     )
     key = (chat_id, thread_id)
     ctrl.worker_pool.touch_if_loaded(rec.session_id)
     if ctrl.is_turn_active(chat_id, thread_id):
-        t = asyncio.create_task(steer_prompt(ctrl.acp, rec.session_id, blocks))
-        ctrl._bg_tasks.add(t)
-        t.add_done_callback(ctrl._bg_tasks.discard)
+        t_task = asyncio.create_task(steer_prompt(ctrl.acp, rec.session_id, blocks))
+        ctrl._bg_tasks.add(t_task)
+        t_task.add_done_callback(ctrl._bg_tasks.discard)
         await send_topic_message(
-            ctrl.tg, chat_id, "🔄 <b>Уточнение передано в активный ход</b>", thread_id=thread_id
+            ctrl.tg, chat_id, t("common.steering_sent", locale=loc), thread_id=thread_id
         )
         return
 
@@ -63,11 +88,12 @@ async def submit_owner_prompt(
                 chat_id=chat_id,
                 thread_id=thread_id,
                 rec=rec,
-                project_label=session_display_label(ctrl.cfg.projects_root, rec),
+                project_label=session_display_label(ctrl.cfg.projects_root, rec, locale=loc),
                 blocks=blocks,
                 on_questions=_store_question,
                 on_register_originals=_register_originals,
                 on_auth_error=lambda: ctrl.notify_auth_error("admin"),
+                locale=loc,
             )
 
     task = asyncio.create_task(_run_tracked())

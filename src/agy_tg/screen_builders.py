@@ -52,7 +52,7 @@ def build_artifacts_screen(
     items = (
         discover_artifacts(ctrl.brain_root_for(user_id), rec.session_id) if rec is not None else []
     )
-    return render_artifacts_screen(items, page=page)
+    return render_artifacts_screen(items, page=page, locale=ctrl.locale_for(user_id))
 
 
 def build_menu_screen(
@@ -75,8 +75,16 @@ def build_menu_screen(
     )
 
 
-def build_projects_screen(ctrl: BridgeController, *, group: str = "all", page: int = 0) -> Screen:
-    return render_projects_screen(ctrl.refresh_projects(), group=group, page=page)
+def build_projects_screen(
+    ctrl: BridgeController,
+    *,
+    group: str = "all",
+    page: int = 0,
+    user_id: int | None = None,
+) -> Screen:
+    return render_projects_screen(
+        ctrl.refresh_projects(), group=group, page=page, locale=ctrl.locale_for(user_id)
+    )
 
 
 def build_sessions_screen(
@@ -99,6 +107,7 @@ def build_sessions_screen(
         page=page,
         hot_sessions=frozenset(hot),
         is_owner=is_owner,
+        locale=ctrl.locale_for(user_id),
     )
 
 
@@ -127,14 +136,22 @@ async def get_available_models(ctrl: BridgeController) -> list[ModelChoice]:
     return ctrl.acp.available_models
 
 
-async def build_models_screen(ctrl: BridgeController, chat_id: int, thread_id: int) -> Screen:
-    rec = await ctrl.ensure_session(chat_id, thread_id)
-    return render_models_screen(ctrl.acp.available_models, rec.model, rec.effort)
+async def build_models_screen(
+    ctrl: BridgeController, chat_id: int, thread_id: int, *, user_id: int | None = None
+) -> Screen:
+    rec = await ctrl.ensure_session(chat_id, thread_id, user_id=user_id)
+    return render_models_screen(
+        ctrl.acp.available_models, rec.model, rec.effort, locale=ctrl.locale_for(user_id)
+    )
 
 
-async def build_efforts_screen(ctrl: BridgeController, chat_id: int, thread_id: int) -> Screen:
-    rec = await ctrl.ensure_session(chat_id, thread_id)
-    return render_efforts_screen(ctrl.acp.available_efforts, rec.model, rec.effort)
+async def build_efforts_screen(
+    ctrl: BridgeController, chat_id: int, thread_id: int, *, user_id: int | None = None
+) -> Screen:
+    rec = await ctrl.ensure_session(chat_id, thread_id, user_id=user_id)
+    return render_efforts_screen(
+        ctrl.acp.available_efforts, rec.model, rec.effort, locale=ctrl.locale_for(user_id)
+    )
 
 
 async def build_quota_screen(ctrl: BridgeController, *, user_id: int | None = None) -> Screen:
@@ -154,6 +171,8 @@ async def build_quota_screen(ctrl: BridgeController, *, user_id: int | None = No
         summary = summarize_guest_usage(
             ctrl.user_store, rows, default_model=ctrl.cfg.guest_default_model
         )
-        return render_quota_screen(rows, guest_summary=summary, locale=loc)
+        return render_quota_screen(
+            rows, guest_summary=summary, tz_name=ctrl.cfg.timezone, locale=loc
+        )
     except Exception as exc:
         return render_quota_error(exc, locale=loc)

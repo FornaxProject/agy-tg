@@ -11,6 +11,7 @@ import structlog
 
 from agy_tg.attachments import IMAGE_EXTS, send_file_to_telegram
 from agy_tg.blank_callbacks import show_screen
+from agy_tg.i18n import t
 from agy_tg.render import send_markdown_reply, send_topic_message
 from agy_tg.tg_kit.markup import CallbackCodec, InlineKeyboardBuilder, escape_html
 from agy_tg.ui_menus import LIST_BTN_LIMIT, back_row, styled_btn
@@ -48,12 +49,12 @@ def artifact_icon(name: str) -> str:
     return "📄"
 
 
-def format_size(size: int) -> str:
+def format_size(size: int, *, locale: str = "en") -> str:
     if size >= 1024 * 1024:
-        return f"{size / (1024 * 1024):.1f} МБ"
+        return f"{size / (1024 * 1024):.1f} {t('artifacts.unit_mb', locale=locale)}"
     if size >= 1024:
-        return f"{size / 1024:.0f} КБ"
-    return f"{size} Б"
+        return f"{size / 1024:.0f} {t('artifacts.unit_kb', locale=locale)}"
+    return f"{size} {t('artifacts.unit_b', locale=locale)}"
 
 
 def discover_artifacts(brain_root: Path, session_id: str) -> list[ArtifactInfo]:
@@ -98,7 +99,7 @@ def discover_artifacts(brain_root: Path, session_id: str) -> list[ArtifactInfo]:
 
 
 def render_artifacts_screen(
-    items: list[ArtifactInfo], *, page: int = 0
+    items: list[ArtifactInfo], *, page: int = 0, locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build paginated Telegram screen listing session artifacts."""
     total_pages = max(1, (len(items) + _PAGE_SIZE - 1) // _PAGE_SIZE)
@@ -106,21 +107,20 @@ def render_artifacts_screen(
     start = cur * _PAGE_SIZE
     page_items = items[start : start + _PAGE_SIZE]
 
-    lines = [f"📄 <b>Артефакты сессии</b> ({len(items)})", ""]
+    lines = [t("artifacts.list_title", locale=locale, count=len(items)), ""]
     if not page_items:
-        lines.append("<i>В этой сессии пока нет сохранённых артефактов.</i>")
+        lines.append(t("artifacts.list_empty", locale=locale))
     else:
         for offset, item in enumerate(page_items):
             num = start + offset + 1
             icon = artifact_icon(item.name)
-            lines.append(
-                f"{num}. {icon} <code>{escape_html(item.name)}</code> ({format_size(item.size)})"
-            )
+            size_lbl = format_size(item.size, locale=locale)
+            lines.append(f"{num}. {icon} <code>{escape_html(item.name)}</code> ({size_lbl})")
             if item.summary:
                 snippet = item.summary[:120] + ("…" if len(item.summary) > 120 else "")
                 lines.append(f"   <i>{escape_html(snippet)}</i>")
     if total_pages > 1:
-        lines.extend(["", f"<i>Страница {cur + 1} из {total_pages}</i>"])
+        lines.extend(["", t("artifacts.page_of", locale=locale, cur=cur + 1, total=total_pages)])
 
     kb = InlineKeyboardBuilder()
     for offset, item in enumerate(page_items):
@@ -133,7 +133,9 @@ def render_artifacts_screen(
             )
         ]
         if item.name.endswith(".md"):
-            row.append(styled_btn("👀 Читать", CB_ART.encode("view", idx)))
+            row.append(
+                styled_btn(t("artifacts.btn_read", locale=locale), CB_ART.encode("view", idx))
+            )
         kb.row(*row)
     if total_pages > 1:
         nav: list[dict[str, str]] = []
@@ -143,17 +145,30 @@ def render_artifacts_screen(
             nav.append(styled_btn("➡️", CB_ART.encode("list", cur + 1)))
         if nav:
             kb.row(*nav)
-    kb.row(styled_btn("🔄 Обновить", CB_ART.encode("list", cur)), *back_row())
+    kb.row(
+        styled_btn(t("menu.refresh", locale=locale), CB_ART.encode("list", cur)),
+        *back_row(locale=locale),
+    )
     return "\n".join(lines), kb.build()
 
 
-def render_artifact_card(info: ArtifactInfo, idx: int) -> tuple[str, dict[str, Any]]:
+def render_artifact_card(
+    info: ArtifactInfo, idx: int, *, locale: str = "en"
+) -> tuple[str, dict[str, Any]]:
     """Build an inline card for a newly created UserFacing Markdown artifact."""
     icon = "📋" if info.request_feedback else "📝"
-    heading = "План ожидает одобрения" if info.request_feedback else "Артефакт готов"
+    heading = t(
+        "artifacts.heading_plan" if info.request_feedback else "artifacts.heading_ready",
+        locale=locale,
+    )
     lines = [
         f"{icon} <b>{heading}</b>",
-        f"Файл: <code>{escape_html(info.name)}</code> ({format_size(info.size)})",
+        t(
+            "artifacts.file_row",
+            locale=locale,
+            name=escape_html(info.name),
+            size=format_size(info.size, locale=locale),
+        ),
     ]
     if info.summary:
         lines.extend(["", f"<i>{escape_html(info.summary[:350])}</i>"])
@@ -161,12 +176,16 @@ def render_artifact_card(info: ArtifactInfo, idx: int) -> tuple[str, dict[str, A
     kb = InlineKeyboardBuilder()
     if info.request_feedback:
         kb.row(
-            styled_btn("✅ Одобрить (ДА)", CB_ART.encode("approve"), style="primary"),
-            styled_btn("✏️ Замечания", CB_ART.encode("revise")),
+            styled_btn(
+                t("artifacts.btn_approve", locale=locale),
+                CB_ART.encode("approve"),
+                style="primary",
+            ),
+            styled_btn(t("artifacts.btn_revise", locale=locale), CB_ART.encode("revise")),
         )
     kb.row(
-        styled_btn("👀 Читать в чате", CB_ART.encode("view", idx)),
-        styled_btn("📄 Скачать .md", CB_ART.encode("dl", idx)),
+        styled_btn(t("artifacts.btn_read_in_chat", locale=locale), CB_ART.encode("view", idx)),
+        styled_btn(t("artifacts.btn_download_md", locale=locale), CB_ART.encode("dl", idx)),
     )
     return "\n".join(lines), kb.build()
 
@@ -182,15 +201,20 @@ async def handle_artifact_callback(
     actor_uid: int | None = None,
 ) -> None:
     """Handle CB_ART callbacks for artifact browsing, downloads, originals, and plan approval."""
+    loc = ctrl.locale_for(actor_uid)
     action = parts[0] if parts else "list"
 
     if action == "orig" and len(parts) > 1:
         batch_id = parts[1]
         paths = ctrl.get_original_batch(batch_id, user_id=actor_uid)
         if not paths:
-            await ctrl.tg.answer_callback_query(cb_id, text="Оригиналы уже недоступны")
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("artifacts.toast_originals_expired", locale=loc)
+            )
             return
-        await ctrl.tg.answer_callback_query(cb_id, text="Отправляю оригиналы без сжатия...")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("artifacts.toast_sending_originals", locale=loc)
+        )
         for path in paths:
             if path.is_file():
                 await send_file_to_telegram(
@@ -199,8 +223,10 @@ async def handle_artifact_callback(
         return
 
     if action == "approve":
-        await ctrl.tg.answer_callback_query(cb_id, text="Одобрено — отправляю ДА агенту")
-        await ctrl.submit_prompt(chat_id, thread_id, "ДА", [], user_id=actor_uid)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("artifacts.toast_approved", locale=loc))
+        await ctrl.submit_prompt(
+            chat_id, thread_id, t("artifacts.approve_prompt", locale=loc), [], user_id=actor_uid
+        )
         return
 
     if action == "revise":
@@ -208,7 +234,7 @@ async def handle_artifact_callback(
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            "✏️ <b>Напиши замечания прямо в чат</b> — агент учтёт их и обновит план.",
+            t("artifacts.revise_prompt", locale=loc),
             thread_id=thread_id,
         )
         return
@@ -217,35 +243,41 @@ async def handle_artifact_callback(
     if rec is None or (
         actor_uid is not None and not ctrl.auth.is_owner(actor_uid) and rec.user_id != actor_uid
     ):
-        await ctrl.tg.answer_callback_query(cb_id, text="Активной сессии нет")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("common.no_active_session_toast", locale=loc)
+        )
         return
     items = discover_artifacts(ctrl.brain_root_for(actor_uid), rec.session_id)
 
     if action == "list":
         page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-        text, kb = render_artifacts_screen(items, page=page)
+        text, kb = render_artifacts_screen(items, page=page, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
 
     idx = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else -1
     if not (0 <= idx < len(items)):
-        await ctrl.tg.answer_callback_query(cb_id, text="Артефакт не найден, обновите список")
+        await ctrl.tg.answer_callback_query(cb_id, text=t("artifacts.toast_not_found", locale=loc))
         return
     target = items[idx]
 
     if action == "dl":
-        await ctrl.tg.answer_callback_query(cb_id, text=f"Отправляю {target.name}...")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("artifacts.toast_sending_file", locale=loc, name=target.name)
+        )
         await send_file_to_telegram(
             ctrl.tg, chat_id, target.path, thread_id=thread_id, as_photo=False, caption=target.name
         )
         return
 
     if action == "view":
-        await ctrl.tg.answer_callback_query(cb_id, text=f"Открываю {target.name}...")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("artifacts.toast_opening_file", locale=loc, name=target.name)
+        )
         body = target.path.read_text(encoding="utf-8", errors="replace")
         header = f"📝 <b>{escape_html(target.name)}</b>"
-        await send_markdown_reply(ctrl.tg, chat_id, body, header, thread_id=thread_id)
+        await send_markdown_reply(ctrl.tg, chat_id, body, header, thread_id=thread_id, locale=loc)
         return
 
     await ctrl.tg.answer_callback_query(cb_id)

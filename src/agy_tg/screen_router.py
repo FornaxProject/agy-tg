@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from agy_tg.admin_ui import render_access_menu
 from agy_tg.blank_callbacks import show_screen
-from agy_tg.commands import GUEST_HELP_HTML, HELP_HTML
+from agy_tg.commands import help_html
 from agy_tg.i18n import SUPPORTED_LOCALES, t
 from agy_tg.project_blank import parse_name_and_description
 from agy_tg.render import send_topic_message
@@ -42,9 +42,9 @@ async def dispatch_reply_button(
     if text in _REPLY_MENU_TEXTS:
         screen = ctrl.build_menu_screen(chat_id, thread_id, user_id=user_id)
     elif is_owner and text in _REPLY_PROJ_TEXTS:
-        screen = ctrl.build_projects_screen()
+        screen = ctrl.build_projects_screen(user_id=user_id)
     elif is_owner and text in _REPLY_MODEL_TEXTS:
-        screen = await ctrl.build_models_screen(chat_id, thread_id)
+        screen = await ctrl.build_models_screen(chat_id, thread_id, user_id=user_id)
     elif text in _REPLY_QUOTA_TEXTS:
         screen = await ctrl.build_quota_screen(user_id=user_id)
     else:
@@ -55,22 +55,32 @@ async def dispatch_reply_button(
 
 
 async def dispatch_draft_input(
-    ctrl: BridgeController, chat_id: int, thread_id: int, text: str
+    ctrl: BridgeController,
+    chat_id: int,
+    thread_id: int,
+    text: str,
+    *,
+    user_id: int | None = None,
 ) -> bool:
     """Capture one owner message as slug/description when the blank wizard awaits input."""
     draft = ctrl.drafts.get((chat_id, thread_id))
     if draft is None or not draft.awaiting_input:
         return False
+    loc = ctrl.locale_for(user_id if user_id is not None else ctrl.auth.owner_id)
     slug, desc = parse_name_and_description(text)
     if slug is not None:
         target = ctrl.cfg.projects_root / draft.group / slug
         if target.exists() and any(target.iterdir()):
+            dir_body = t(
+                "blank.dir_exists_body",
+                locale=loc,
+                group=escape_html(draft.group),
+                slug=escape_html(slug),
+            )
             await send_topic_message(
                 ctrl.tg,
                 chat_id,
-                f"⚠️ <b>Каталог уже существует</b>\n\n"
-                f"<code>{escape_html(draft.group)}/{escape_html(slug)}</code> не пуст. "
-                "Отправь другое имя (slug) или нажми ↩️ Назад.",
+                f"{t('blank.dir_exists_title', locale=loc)}\n\n{dir_body}",
                 thread_id=thread_id,
             )
             return True
@@ -78,7 +88,7 @@ async def dispatch_draft_input(
     if desc:
         draft.description = desc
     draft.awaiting_input = False
-    body, kb = render_blank_wizard(draft)
+    body, kb = render_blank_wizard(draft, locale=loc)
     await show_screen(ctrl, chat_id, thread_id, draft.menu_message_id, body, kb)
     return True
 
@@ -98,12 +108,13 @@ async def dispatch_command(
     user_id: int | None = None,
 ) -> bool:
     """Handle Telegram slash commands; unknown commands pass through to Antigravity."""
+    loc = ctrl.locale_for(user_id)
     is_owner = user_id is None or ctrl.auth.is_owner(user_id)
     if not is_owner and cmd in _OWNER_ONLY_CMDS:
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            "🔒 <b>Эта команда доступна только администратору</b>",
+            t("common.owner_only_cmd", locale=loc),
             thread_id=thread_id,
         )
         return True
@@ -111,7 +122,6 @@ async def dispatch_command(
     if cmd in ("/start", "/menu"):
         ctrl.cancel_draft_input(chat_id, thread_id)
         if cmd == "/start":
-            loc = ctrl.locale_for(user_id)
             kb_reply = reply_keyboard(loc) if is_owner else guest_reply_keyboard(loc)
             await send_topic_message(
                 ctrl.tg,
@@ -128,7 +138,7 @@ async def dispatch_command(
     if cmd == "/access":
         ctrl.cancel_draft_input(chat_id, thread_id)
         screen = render_access_menu(
-            ctrl.user_store.list_users(), guest_enabled=ctrl.cfg.guest_enabled
+            ctrl.user_store.list_users(), guest_enabled=ctrl.cfg.guest_enabled, locale=loc
         )
         await ctrl.send_screen(chat_id, thread_id, screen)
         return True
@@ -147,26 +157,32 @@ async def dispatch_command(
                 draft.slug = slug
             if desc:
                 draft.description = desc
-        body, kb = render_blank_wizard(draft)
+        body, kb = render_blank_wizard(draft, locale=loc)
         mid = await send_topic_message(ctrl.tg, chat_id, body, thread_id=thread_id, reply_markup=kb)
         draft.menu_message_id = mid
         return True
 
     if cmd == "/help":
         ctrl.cancel_draft_input(chat_id, thread_id)
-        kb = InlineKeyboardBuilder().row(*back_row()).build()
-        await ctrl.send_screen(chat_id, thread_id, (HELP_HTML if is_owner else GUEST_HELP_HTML, kb))
+        kb = InlineKeyboardBuilder().row(*back_row(locale=loc)).build()
+        await ctrl.send_screen(
+            chat_id, thread_id, (help_html(is_guest=not is_owner, locale=loc), kb)
+        )
         return True
 
     if cmd == "/new":
         ctrl.cancel_draft_input(chat_id, thread_id)
         if arg:
             tokens = arg.split()
-            refs = tuple(str(ctrl.resolve_dir(t[4:])) for t in tokens[1:] if t.startswith("ref:"))
+            refs = tuple(
+                str(ctrl.resolve_dir(tok[4:])) for tok in tokens[1:] if tok.startswith("ref:")
+            )
             cwd = ctrl.resolve_dir(tokens[0], create_if_new=True)
-            await ctrl.open_new_session(chat_id, thread_id, str(cwd), refs, announce=True)
+            await ctrl.open_new_session(
+                chat_id, thread_id, str(cwd), refs, announce=True, user_id=user_id
+            )
         else:
-            await ctrl.send_screen(chat_id, thread_id, ctrl.build_projects_screen())
+            await ctrl.send_screen(chat_id, thread_id, ctrl.build_projects_screen(user_id=user_id))
         return True
 
     if cmd == "/sessions":
@@ -186,9 +202,9 @@ async def dispatch_command(
     if cmd in ("/model", "/effort", "/quota"):
         ctrl.cancel_draft_input(chat_id, thread_id)
         screen = (
-            await ctrl.build_models_screen(chat_id, thread_id)
+            await ctrl.build_models_screen(chat_id, thread_id, user_id=user_id)
             if cmd == "/model"
-            else await ctrl.build_efforts_screen(chat_id, thread_id)
+            else await ctrl.build_efforts_screen(chat_id, thread_id, user_id=user_id)
             if cmd == "/effort"
             else await ctrl.build_quota_screen(user_id=user_id)
         )
@@ -196,7 +212,7 @@ async def dispatch_command(
         return True
 
     if cmd == "/cancel":
-        await ctrl.cancel_turn(chat_id, thread_id)
+        await ctrl.cancel_turn(chat_id, thread_id, user_id=user_id)
         return True
 
     if cmd == "/close":
@@ -204,11 +220,11 @@ async def dispatch_command(
         rec = ctrl.store.get(chat_id, thread_id)
         if rec is None:
             await send_topic_message(
-                ctrl.tg, chat_id, "⚪ <b>Активной сессии нет</b>", thread_id=thread_id
+                ctrl.tg, chat_id, t("common.no_active_session", locale=loc), thread_id=thread_id
             )
         else:
-            lbl = session_display_label(ctrl.cfg.projects_root, rec)
-            await ctrl.send_screen(chat_id, thread_id, render_close_confirm(lbl))
+            lbl = session_display_label(ctrl.cfg.projects_root, rec, locale=loc)
+            await ctrl.send_screen(chat_id, thread_id, render_close_confirm(lbl, locale=loc))
         return True
 
     return False

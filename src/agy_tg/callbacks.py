@@ -15,6 +15,7 @@ from agy_tg.blank_callbacks import (
     handle_unassigned_callback,
     show_screen,
 )
+from agy_tg.commands import sync_owner_commands
 from agy_tg.i18n import t
 from agy_tg.pinned_status import refresh_pinned_status, toggle_pinned_status
 from agy_tg.questions import CB_QUESTION, handle_question_callback
@@ -29,7 +30,9 @@ from agy_tg.ui_menus import (
     CB_NAV,
     CB_PROJECT,
     CB_RESUME,
+    guest_reply_keyboard,
     render_close_confirm,
+    reply_keyboard,
     session_display_label,
 )
 
@@ -60,22 +63,25 @@ async def _handle_nav(
     actor_uid: int | None = None,
     is_owner: bool = True,
 ) -> None:
+    loc = ctrl.locale_for(actor_uid)
     action = parts[0] if parts else "menu"
     if not is_owner and action in _OWNER_ONLY_NAV:
         await ctrl.tg.answer_callback_query(
-            cb_id, text="Доступно только администратору", show_alert=True
+            cb_id, text=t("common.owner_only", locale=loc), show_alert=True
         )
         return
     if action in ("menu", "refresh"):
         ctrl.cancel_draft_input(chat_id, thread_id)
         text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
-        await ctrl.tg.answer_callback_query(cb_id, text="Обновлено" if action == "refresh" else "")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("callbacks.refreshed", locale=loc) if action == "refresh" else ""
+        )
         return
 
     if action == "chat":
         ctrl.cancel_draft_input(chat_id, thread_id)
-        await ctrl.tg.answer_callback_query(cb_id, text="Режим: Просто чат")
+        await ctrl.tg.answer_callback_query(cb_id, text=t("blank.toast_mode_chat", locale=loc))
         await ctrl.open_chat_session(chat_id, thread_id, announce=False, user_id=actor_uid)
         text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
@@ -86,7 +92,7 @@ async def _handle_nav(
         draft = ctrl.get_or_create_draft(chat_id, thread_id)
         draft.awaiting_input = False
         draft.menu_message_id = msg_id
-        text, kb = render_blank_wizard(draft)
+        text, kb = render_blank_wizard(draft, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -94,7 +100,7 @@ async def _handle_nav(
     if action == "proj":
         group = parts[1] if len(parts) > 1 else "all"
         page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
-        text, kb = ctrl.build_projects_screen(group=group, page=page)
+        text, kb = ctrl.build_projects_screen(group=group, page=page, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -115,9 +121,9 @@ async def _handle_nav(
 
     if action in ("model", "effort"):
         text, kb = (
-            await ctrl.build_models_screen(chat_id, thread_id)
+            await ctrl.build_models_screen(chat_id, thread_id, user_id=actor_uid)
             if action == "model"
-            else await ctrl.build_efforts_screen(chat_id, thread_id)
+            else await ctrl.build_efforts_screen(chat_id, thread_id, user_id=actor_uid)
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
@@ -127,7 +133,7 @@ async def _handle_nav(
         text, kb = await ctrl.build_quota_screen(user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(
-            cb_id, text="Квоты обновлены" if action == "quota_ref" else ""
+            cb_id, text=t("quota.updated_toast", locale=loc) if action == "quota_ref" else ""
         )
         return
 
@@ -136,9 +142,12 @@ async def _handle_nav(
         if rec is None:
             text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
             await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
-            await ctrl.tg.answer_callback_query(cb_id, text="Активной сессии нет")
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("common.no_active_session_toast", locale=loc)
+            )
             return
-        text, kb = render_close_confirm(session_display_label(ctrl.cfg.projects_root, rec))
+        lbl = session_display_label(ctrl.cfg.projects_root, rec, locale=loc)
+        text, kb = render_close_confirm(lbl, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -148,14 +157,20 @@ async def _handle_nav(
         text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(
-            cb_id, text="Сессия закрыта" if closed else "Активной сессии нет"
+            cb_id,
+            text=t(
+                "callbacks.session_closed" if closed else "common.no_active_session_toast",
+                locale=loc,
+            ),
         )
         return
 
     if action == "agent_start":
-        await ctrl.tg.answer_callback_query(cb_id, text="Отправляю /start агенту...")
-        await ctrl.submit_prompt(chat_id, thread_id, "/start", [])
-        text, kb = ctrl.build_menu_screen(chat_id, thread_id)
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("callbacks.sending_agent_start", locale=loc)
+        )
+        await ctrl.submit_prompt(chat_id, thread_id, "/start", [], user_id=actor_uid)
+        text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         return
 
@@ -163,9 +178,13 @@ async def _handle_nav(
         slug = parts[1] if len(parts) > 1 else ""
         prompt_cmd = _QUICK_COMMANDS.get(slug)
         if prompt_cmd is None:
-            await ctrl.tg.answer_callback_query(cb_id, text="Неизвестная команда")
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("callbacks.unknown_command", locale=loc)
+            )
             return
-        await ctrl.tg.answer_callback_query(cb_id, text=f"Отправляю {prompt_cmd}...")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("callbacks.sending_cmd", locale=loc, cmd=prompt_cmd)
+        )
         await ctrl.submit_prompt(chat_id, thread_id, prompt_cmd, [], user_id=actor_uid)
         text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
@@ -175,7 +194,6 @@ async def _handle_nav(
         pinned = await toggle_pinned_status(ctrl, chat_id, thread_id)
         text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
-        loc = ctrl.locale_for(actor_uid)
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("pinned.pinned_toast" if pinned else "pinned.unpinned_toast", locale=loc)
         )
@@ -186,6 +204,18 @@ async def _handle_nav(
         new_loc = ctrl.toggle_user_locale(uid)
         text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        kb_reply = reply_keyboard(new_loc) if is_owner else guest_reply_keyboard(new_loc)
+        with contextlib.suppress(TelegramApiError):
+            await send_topic_message(
+                ctrl.tg,
+                chat_id,
+                t("common.lang_switched", locale=new_loc),
+                thread_id=thread_id,
+                reply_markup=kb_reply,
+            )
+        if is_owner:
+            await sync_owner_commands(ctrl.tg, uid, locale=new_loc)
+            await refresh_pinned_status(ctrl, chat_id, thread_id)
         await ctrl.tg.answer_callback_query(cb_id, text=t("common.lang_switched", locale=new_loc))
         return
 
@@ -220,6 +250,7 @@ async def dispatch_callback(
     raw_mid = msg.get("message_id")
     msg_id = int(raw_mid) if isinstance(raw_mid, int) else None
 
+    loc = ctrl.locale_for(uid)
     try:
         if (parts := CB_ADMIN.decode(data)) is not None:
             await handle_admin_callback(ctrl, uid, cb_id, chat_id, thread_id, msg_id, parts)
@@ -234,19 +265,23 @@ async def dispatch_callback(
         if (parts := CB_BLANK.decode(data)) is not None:
             if not is_owner:
                 await ctrl.tg.answer_callback_query(
-                    cb_id, text="Доступно только администратору", show_alert=True
+                    cb_id, text=t("common.owner_only", locale=loc), show_alert=True
                 )
                 return
-            await handle_blank_callback(ctrl, cb_id, chat_id, thread_id, msg_id, parts)
+            await handle_blank_callback(
+                ctrl, cb_id, chat_id, thread_id, msg_id, parts, actor_uid=uid
+            )
             return
 
         if (parts := CB_UNASSIGNED.decode(data)) is not None:
             if not is_owner:
                 await ctrl.tg.answer_callback_query(
-                    cb_id, text="Доступно только администратору", show_alert=True
+                    cb_id, text=t("common.owner_only", locale=loc), show_alert=True
                 )
                 return
-            await handle_unassigned_callback(ctrl, cb_id, chat_id, thread_id, msg_id, parts)
+            await handle_unassigned_callback(
+                ctrl, cb_id, chat_id, thread_id, msg_id, parts, actor_uid=uid
+            )
             return
 
         if (parts := CB_ART.decode(data)) is not None:
@@ -256,20 +291,24 @@ async def dispatch_callback(
             return
 
         if (parts := CB_QUESTION.decode(data)) is not None:
-            await handle_question_callback(ctrl, cb_id, chat_id, thread_id, msg_id, parts)
+            await handle_question_callback(
+                ctrl, cb_id, chat_id, thread_id, msg_id, parts, actor_uid=uid
+            )
             return
 
         if parts := CB_PROJECT.decode(data):
             if not is_owner:
                 await ctrl.tg.answer_callback_query(
-                    cb_id, text="Доступно только администратору", show_alert=True
+                    cb_id, text=t("common.owner_only", locale=loc), show_alert=True
                 )
                 return
             projects = ctrl.project_index or ctrl.refresh_projects()
             idx = int(parts[0])
             if 0 <= idx < len(projects):
                 rel = projects[idx]
-                await ctrl.tg.answer_callback_query(cb_id, text=f"Открываю {rel}...")
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("callbacks.opening_project", locale=loc, rel=rel)
+                )
                 cwd = ctrl.resolve_dir(rel)
                 await ctrl.open_new_session(
                     chat_id, thread_id, str(cwd), (), announce=False, user_id=uid
@@ -278,13 +317,15 @@ async def dispatch_callback(
                 await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
                 await ctrl.flush_pending_prompt(chat_id, thread_id, user_id=uid)
             else:
-                await ctrl.tg.answer_callback_query(cb_id, text="Список устарел, обновите")
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("callbacks.list_stale_refresh", locale=loc)
+                )
             return
 
         if parts := CB_MODEL.decode(data):
             if not is_owner:
                 await ctrl.tg.answer_callback_query(
-                    cb_id, text="Модель назначает администратор", show_alert=True
+                    cb_id, text=t("callbacks.model_admin_only", locale=loc), show_alert=True
                 )
                 return
             idx = int(parts[0])
@@ -304,18 +345,22 @@ async def dispatch_callback(
                     mode=rec.mode,
                     user_id=rec.user_id or uid,
                 )
-                text, kb = await ctrl.build_models_screen(chat_id, thread_id)
+                text, kb = await ctrl.build_models_screen(chat_id, thread_id, user_id=uid)
                 await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
                 await refresh_pinned_status(ctrl, chat_id, thread_id)
-                await ctrl.tg.answer_callback_query(cb_id, text=f"Модель: {choice.name}")
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("admin.toast_model_set", locale=loc, name=choice.name)
+                )
             else:
-                await ctrl.tg.answer_callback_query(cb_id, text="Модель недоступна")
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("admin.toast_model_unavailable", locale=loc)
+                )
             return
 
         if parts := CB_EFFORT.decode(data):
             if not is_owner:
                 await ctrl.tg.answer_callback_query(
-                    cb_id, text="Мышление назначает администратор", show_alert=True
+                    cb_id, text=t("callbacks.effort_admin_only", locale=loc), show_alert=True
                 )
                 return
             effort = parts[0]
@@ -333,10 +378,12 @@ async def dispatch_callback(
                 mode=rec.mode,
                 user_id=rec.user_id or uid,
             )
-            text, kb = await ctrl.build_efforts_screen(chat_id, thread_id)
+            text, kb = await ctrl.build_efforts_screen(chat_id, thread_id, user_id=uid)
             await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
             await refresh_pinned_status(ctrl, chat_id, thread_id)
-            await ctrl.tg.answer_callback_query(cb_id, text=f"Мышление: {effort}")
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_effort_set", locale=loc, effort=effort)
+            )
             return
 
         if parts := CB_RESUME.decode(data):
@@ -349,18 +396,24 @@ async def dispatch_callback(
                 await ctrl.resume_existing_session(chat_id, thread_id, target, user_id=uid)
                 text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=uid)
                 await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
-                await ctrl.tg.answer_callback_query(cb_id, text="Сессия загружена")
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("callbacks.session_loaded", locale=loc)
+                )
             else:
-                await ctrl.tg.answer_callback_query(cb_id, text="Сессия не найдена")
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("callbacks.session_not_found", locale=loc)
+                )
             return
 
         if parts := CB_STOP.decode(data):
             stop_chat, stop_tid = int(parts[0]), int(parts[1])
             if not is_owner and (stop_chat != uid or stop_tid != 0):
-                await ctrl.tg.answer_callback_query(cb_id, text="Нет доступа", show_alert=True)
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("callbacks.no_access", locale=loc), show_alert=True
+                )
                 return
-            await ctrl.tg.answer_callback_query(cb_id, text="Останавливаю...")
-            await ctrl.cancel_turn(stop_chat, stop_tid)
+            await ctrl.tg.answer_callback_query(cb_id, text=t("callbacks.stopping", locale=loc))
+            await ctrl.cancel_turn(stop_chat, stop_tid, user_id=uid)
             return
 
         await ctrl.tg.answer_callback_query(cb_id)
@@ -370,12 +423,12 @@ async def dispatch_callback(
         alerted = False
         with contextlib.suppress(TelegramApiError):
             await ctrl.tg.answer_callback_query(
-                cb_id, text=f"Ошибка: {err_text[:150]}", show_alert=True
+                cb_id,
+                text=t("callbacks.error_toast", locale=loc, err=err_text[:150]),
+                show_alert=True,
             )
             alerted = True
         if not alerted:
             with contextlib.suppress(TelegramApiError):
-                err_html = (
-                    f"⚠️ <b>Не удалось выполнить действие:</b>\n<code>{escape_html(err_text)}</code>"
-                )
+                err_html = t("callbacks.action_failed", locale=loc, err=escape_html(err_text))
                 await send_topic_message(ctrl.tg, chat_id, err_html, thread_id=thread_id)

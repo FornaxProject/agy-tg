@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from agy_tg.i18n import t
 from agy_tg.render import delete_message_safe, send_topic_message
 from agy_tg.tg_kit.markup import escape_html
 
@@ -29,17 +30,20 @@ async def handle_oauth_reply(
     chat_id: int,
     thread_id: int,
     text: str,
+    *,
+    user_id: int | None = None,
 ) -> None:
     """Consume an owner's pasted OAuth callback URL/code and immediately delete the message."""
+    loc = ctrl.locale_for(user_id if user_id is not None else ctrl.auth.owner_id)
     if isinstance(raw_mid := msg.get("message_id"), int):
         await delete_message_safe(ctrl.tg, chat_id, raw_mid)
     if text.lower() == "/cancel":
         await ctrl.oauth.cancel(chat_id, thread_id)
         await send_topic_message(
-            ctrl.tg, chat_id, "❌ <b>Авторизация отменена</b>", thread_id=thread_id
+            ctrl.tg, chat_id, t("auth.oauth_cancelled", locale=loc), thread_id=thread_id
         )
         return
-    ok, profile, detail = await ctrl.oauth.submit_code(chat_id, thread_id, text)
+    ok, profile, detail = await ctrl.oauth.submit_code(chat_id, thread_id, text, locale=loc)
     if ok:
         if profile == "admin":
             await ctrl.acp.stop()
@@ -53,13 +57,13 @@ async def handle_oauth_reply(
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            f"✅ <b>Профиль {lbl} авторизован!</b>",
+            t("auth.oauth_authorized", locale=loc, profile=lbl),
             thread_id=thread_id,
         )
     else:
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            f"❌ <b>Ошибка авторизации:</b>\n<code>{escape_html(detail)}</code>",
+            f"{t('auth.oauth_error_title', locale=loc)}\n<code>{escape_html(detail)}</code>",
             thread_id=thread_id,
         )

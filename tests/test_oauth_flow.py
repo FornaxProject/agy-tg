@@ -142,7 +142,7 @@ async def test_in_bot_oauth_login_deletes_code_restarts_acp_and_never_logs_secre
             assert 999 in deleted_ids
             assert await oauth.profile_status("admin")
             assert acp.stopped == 1 and acp.started == 1
-            assert "авторизован" in calls[-1][1]["text"]
+            assert "authorized" in calls[-1][1]["text"]
             assert "SecretCodeXYZ123456" not in capsys.readouterr().out
 
             # Logout removes local token and stops ACP.

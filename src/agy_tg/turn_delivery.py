@@ -25,6 +25,7 @@ from agy_tg.attachments import (
     send_photo_batch,
 )
 from agy_tg.config import Settings
+from agy_tg.i18n import t
 from agy_tg.render import send_topic_message
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.client import TelegramClient
@@ -86,12 +87,14 @@ async def download_incoming_document(
     settings: Settings,
     doc: dict[str, Any],
     dest_dir: Path,
+    *,
+    locale: str = "en",
 ) -> tuple[str, bytes | Path, str]:
     """Download an incoming Telegram document as inline image bytes or a saved file."""
     file_id = str(doc.get("file_id", ""))
     file_size = int(doc.get("file_size", 0) or 0)
     if not file_id or file_size > MAX_DOC_BYTES:
-        raise ValueError("Файл слишком большой (лимит 20 МБ) или некорректный")
+        raise ValueError(t("turn.file_too_large", locale=locale))
     info = await client.call_method("getFile", {"file_id": file_id})
     url = f"https://api.telegram.org/file/bot{settings.bot_token.get_secret_value()}/{info['file_path']}"
     async with httpx.AsyncClient(timeout=30.0, proxy=settings.proxy) as http:
@@ -120,6 +123,7 @@ async def deliver_turn_files(
     created_artifacts: dict[Path, tuple[bool, bool, str]],
     on_register_originals: Callable[[list[Path]], str] | None,
     is_guest: bool = False,
+    locale: str = "en",
 ) -> tuple[int, int, int]:
     """Send referenced images, documents, and UserFacing Markdown artifacts safely."""
     roots = allowed_roots(settings, rec, is_guest=is_guest)
@@ -153,7 +157,7 @@ async def deliver_turn_files(
     if images:
         orig_cb = on_register_originals(images) if on_register_originals is not None else None
         sent_imgs = await send_photo_batch(
-            tg, chat_id, images, thread_id=thread_id, originals_cb=orig_cb
+            tg, chat_id, images, thread_id=thread_id, originals_cb=orig_cb, locale=locale
         )
 
     sent_docs = 0
@@ -190,7 +194,7 @@ async def deliver_turn_files(
                     request_feedback=True,
                     updated_ts=info.updated_ts,
                 )
-            card_html, kb = render_artifact_card(info, idx)
+            card_html, kb = render_artifact_card(info, idx, locale=locale)
             await send_topic_message(tg, chat_id, card_html, thread_id=thread_id, reply_markup=kb)
             sent_arts += 1
         else:

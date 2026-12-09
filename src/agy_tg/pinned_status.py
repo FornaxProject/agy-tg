@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from agy_tg.commands import label_cwd
+from agy_tg.i18n import t
 from agy_tg.render import delete_message_safe, send_topic_message
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.client import TelegramApiError
@@ -21,30 +22,40 @@ log = structlog.get_logger(__name__)
 
 
 def format_pinned_card(
-    ctrl: BridgeController, chat_id: int, thread_id: int, rec: SessionRecord | None
+    ctrl: BridgeController,
+    chat_id: int,
+    thread_id: int,
+    rec: SessionRecord | None,
+    *,
+    locale: str | None = None,
 ) -> str:
     """Render compact HTML status card suitable for pinning in a topic."""
-    scope = f"Топик #{thread_id}" if thread_id > 0 else "Личный чат"
-    lines = [f"📌 <b>Antigravity · {scope}</b>"]
+    loc = locale or ctrl.locale_for(rec.user_id if rec and rec.user_id else ctrl.auth.owner_id)
+    scope = (
+        t("menu.scope_topic", locale=loc, thread_id=thread_id)
+        if thread_id > 0
+        else t("menu.scope_dm", locale=loc)
+    )
+    lines = [t("pinned.title", locale=loc, scope=scope)]
     if rec is None:
-        lines.append("⚪ <i>Нет активной сессии</i>")
+        lines.append(t("pinned.no_session", locale=loc))
         return "\n".join(lines)
     if rec.mode == "chat":
-        lines.append("💬 Режим: <b>Просто чат</b>")
+        lines.append(t("pinned.mode_chat", locale=loc))
     elif rec.mode == "blank":
-        lines.append("✨ Режим: <b>Бланк-инкубатор</b>")
+        lines.append(t("pinned.mode_blank", locale=loc))
     else:
         proj = escape_html(label_cwd(ctrl.cfg.projects_root, rec.cwd))
-        lines.append(f"📁 Проект: <code>{proj}</code>")
+        lines.append(t("menu.project_row", locale=loc, project=proj))
     model_lbl = escape_html(resolve_model_name(rec.model, ctrl.acp.available_models))
-    lines.append(f"🧠 Модель: <code>{model_lbl}</code> · <code>{escape_html(rec.effort)}</code>")
+    lines.append(t("menu.model_row", locale=loc, model=model_lbl, effort=escape_html(rec.effort)))
     if ctrl.is_turn_active(chat_id, thread_id):
-        state = "⏳ выполняется ход"
+        state = t("pinned.worker_busy", locale=loc)
     elif ctrl.worker_pool.is_loaded(rec.session_id):
-        state = "🟢 воркер горячий"
+        state = t("pinned.worker_hot", locale=loc)
     else:
-        state = "💤 воркер в спячке"
-    lines.append(f"⚡ Статус: {state}")
+        state = t("pinned.worker_idle", locale=loc)
+    lines.append(t("menu.status_row", locale=loc, status=state))
     return "\n".join(lines)
 
 

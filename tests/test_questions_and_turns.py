@@ -220,7 +220,7 @@ async def test_ask_question_interactive_flow_and_originals_button(tmp_path: Path
         # Raw fallback "- [1]" must be suppressed; interactive card rendered
         send_texts = [p.get("text", "") for m, p in sent if m == "sendMessage"]
         assert not any("- [1]" in t for t in send_texts)
-        assert any("Вопрос 1 из 2" in t and "⭐" in t for t in send_texts)
+        assert any("Question 1 of 2" in t and "⭐" in t for t in send_texts)
 
         def _cb(data: str) -> dict[str, Any]:
             return {

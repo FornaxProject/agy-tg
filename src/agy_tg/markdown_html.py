@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from agy_tg.i18n import t
 from agy_tg.tg_kit.markup import chunk_text, escape_html
 
 _CODE_BLOCK_RE = re.compile(r"```(?:[a-zA-Z0-9_+-]+)?\n(.*?)```", re.DOTALL)
@@ -17,12 +18,12 @@ _LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _FENCE_LINE_RE = re.compile(r"^```([a-zA-Z0-9_+-]*)\s*$")
 _TABLE_SEP_RE = re.compile(r"^\|\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$")
 
-_ALERT_MAP: dict[str, str] = {
-    "[!NOTE]": "ℹ️ <b>Примечание</b>",
-    "[!TIP]": "💡 <b>Совет</b>",
-    "[!IMPORTANT]": "❗ <b>Важно</b>",
-    "[!WARNING]": "⚠️ <b>Предупреждение</b>",
-    "[!CAUTION]": "🚨 <b>Осторожно</b>",
+_ALERT_KEYS: dict[str, str] = {
+    "[!NOTE]": "turn.callout_note",
+    "[!TIP]": "turn.callout_tip",
+    "[!IMPORTANT]": "turn.callout_important",
+    "[!WARNING]": "turn.callout_warning",
+    "[!CAUTION]": "turn.callout_caution",
 }
 
 
@@ -68,7 +69,7 @@ def _convert_tables(text: str, placeholders: list[str]) -> str:
     return "\n".join(out)
 
 
-def _wrap_blockquotes(text: str) -> str:
+def _wrap_blockquotes(text: str, *, locale: str = "en") -> str:
     lines = text.split("\n")
     out: list[str] = []
     quote_buf: list[str] = []
@@ -77,8 +78,8 @@ def _wrap_blockquotes(text: str) -> str:
         if not quote_buf:
             return
         first = quote_buf[0].strip()
-        if first in _ALERT_MAP:
-            quote_buf[0] = _ALERT_MAP[first]
+        if (alert_key := _ALERT_KEYS.get(first)) is not None:
+            quote_buf[0] = t(alert_key, locale=locale)
         out.append("<blockquote>" + "\n".join(quote_buf) + "</blockquote>")
         quote_buf.clear()
 
@@ -94,7 +95,7 @@ def _wrap_blockquotes(text: str) -> str:
     return "\n".join(out)
 
 
-def md_to_tg_html(text: str) -> str:
+def md_to_tg_html(text: str, *, locale: str = "en") -> str:
     """Convert common agent Markdown into safe Telegram HTML without broken tags."""
     code_blocks: list[str] = []
 
@@ -117,7 +118,7 @@ def md_to_tg_html(text: str) -> str:
 
     def _save_image(match: re.Match[str]) -> str:
         idx = len(links)
-        alt = match.group(1).strip() or "изображение"
+        alt = match.group(1).strip() or t("turn.image_alt", locale=locale)
         links.append(f"🖼 <i>{escape_html(alt)}</i>")
         return f"\x00LINK{idx}\x00"
 
@@ -135,7 +136,7 @@ def md_to_tg_html(text: str) -> str:
     work = _FILE_LINK_RE.sub(_save_file_link, work)
     work = _LINK_RE.sub(_save_link, work)
     work = escape_html(work)
-    work = _wrap_blockquotes(work)
+    work = _wrap_blockquotes(work, locale=locale)
     work = _HEADING_RE.sub(r"<b>\1</b>", work)
     work = _BOLD_RE.sub(r"<b>\1</b>", work)
     work = _ITALIC_RE.sub(r"<i>\1</i>", work)

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from agy_tg.acp_types import AcpError, PromptResult
+from agy_tg.i18n import SUPPORTED_LOCALES, t
 from agy_tg.questions import QuestionSession
 from agy_tg.quota_limits import check_guest_quota, record_guest_quota_delta
 from agy_tg.render import delete_message_safe, send_topic_message
@@ -23,10 +24,10 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 
-def _guest_session_title(first_text: str) -> str:
+def _guest_session_title(first_text: str, *, locale: str = "en") -> str:
     line = first_text.splitlines()[0].strip() if first_text.strip() else ""
     if not line:
-        return "💬 Просто чат"
+        return t("menu.chat_label", locale=locale)
     return f"💬 {line[:28]}…" if len(line) > 28 else f"💬 {line}"
 
 
@@ -39,10 +40,11 @@ async def _ensure_guest_session(
     *,
     first_text: str = "",
 ) -> SessionRecord:
+    loc = ctrl.locale_for(user_id)
     rec = ctrl.store.get(chat_id, thread_id)
     req_model, req_effort = ctrl.resolve_model_effort_for_user(rec, user_id)
     user_dir = str(ctrl.guest_user_dir(user_id))
-    title = _guest_session_title(first_text)
+    title = _guest_session_title(first_text, locale=loc)
     g_mode = ctrl.guest_session_mode(user_id)
     if rec is None:
         info = await gpool.acquire_new(
@@ -52,6 +54,7 @@ async def _ensure_guest_session(
             effort=req_effort,
             mode=g_mode,
             active_ids=ctrl.active_session_ids(),
+            locale=loc,
         )
         return ctrl.store.upsert(
             chat_id=chat_id,
@@ -72,6 +75,7 @@ async def _ensure_guest_session(
                 cwd=rec.cwd,
                 extra_dirs=(),
                 active_ids=ctrl.active_session_ids(),
+                locale=loc,
             )
         except AcpError as exc:
             if is_worker_limit_error(exc):
@@ -83,6 +87,7 @@ async def _ensure_guest_session(
                 effort=req_effort,
                 mode=g_mode,
                 active_ids=ctrl.active_session_ids(),
+                locale=loc,
             )
             return ctrl.store.upsert(
                 chat_id=chat_id,
@@ -98,7 +103,8 @@ async def _ensure_guest_session(
             )
     else:
         gpool.touch(rec.session_id)
-    if rec.title in ("", "💬 Просто чат") and first_text.strip():
+    default_titles = {"", *(t("menu.chat_label", locale=c) for c in SUPPORTED_LOCALES)}
+    if rec.title in default_titles and first_text.strip():
         rec = ctrl.store.upsert(
             chat_id=rec.chat_id,
             thread_id=rec.thread_id,
@@ -125,11 +131,12 @@ async def submit_guest_prompt(
     document: dict[str, Any] | None,
 ) -> None:
     """Queue and execute a guest prompt inside the isolated guest_acp FIFO slot."""
+    loc = ctrl.locale_for(user_id)
     if not ctrl.scheduler.guest_enabled or ctrl.guest_acp is None:
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            "⚠️ <b>Гостевой контур отключён администратором.</b>",
+            t("guest.disabled_banner", locale=loc),
             thread_id=thread_id,
         )
         return
@@ -138,7 +145,7 @@ async def submit_guest_prompt(
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            "⏳ <b>Дождитесь завершения текущего ответа</b> (или нажмите «Стоп»).",
+            t("guest.wait_active_turn", locale=loc),
             thread_id=thread_id,
         )
         return
@@ -151,14 +158,13 @@ async def submit_guest_prompt(
             queue_msg[0] = await send_topic_message(
                 ctrl.tg,
                 chat_id,
-                f"⏳ <b>В очереди (позиция #{pos})…</b>\n"
-                "<i>Ответ начнётся автоматически, как только освободится слот.</i>",
+                t("guest.queued_pos", locale=loc, pos=pos),
                 thread_id=thread_id,
             )
 
         try:
             async with ctrl.scheduler.guest_turn_slot(
-                user_id, active_ids_fn=ctrl.active_session_ids, on_queued=_on_queued
+                user_id, active_ids_fn=ctrl.active_session_ids, on_queued=_on_queued, locale=loc
             ) as gpool:
                 if queue_msg[0] is not None:
                     await delete_message_safe(ctrl.tg, chat_id, queue_msg[0])
@@ -175,7 +181,12 @@ async def submit_guest_prompt(
                 except Exception:
                     q_rows = []
                 q_check = check_guest_quota(
-                    user=guest, model_id=rec.model, rows=q_rows, user_store=ctrl.user_store
+                    user=guest,
+                    model_id=rec.model,
+                    rows=q_rows,
+                    user_store=ctrl.user_store,
+                    tz_name=ctrl.cfg.timezone,
+                    locale=loc,
                 )
                 if not q_check.allowed:
                     await send_topic_message(
@@ -190,6 +201,7 @@ async def submit_guest_prompt(
                     photos=photos,
                     document=document,
                     upload_dir=ctrl.guest_user_dir(user_id) / ".uploads",
+                    locale=loc,
                 )
                 ctrl.bind_active_turn_session(key, rec.session_id)
 
@@ -229,7 +241,7 @@ async def submit_guest_prompt(
                     chat_id=chat_id,
                     thread_id=thread_id,
                     rec=rec,
-                    project_label="💬 Просто чат",
+                    project_label=t("menu.chat_label", locale=loc),
                     blocks=blocks,
                     on_questions=_store_q,
                     on_register_originals=_reg_orig,
@@ -237,9 +249,10 @@ async def submit_guest_prompt(
                     on_turn_finished=_on_done,
                     on_auth_error=lambda: ctrl.notify_auth_error("guest"),
                     is_guest=True,
+                    locale=loc,
                 )
                 gpool.touch_if_loaded(rec.session_id)
-        except RuntimeError as exc:
+        except (RuntimeError, AcpError) as exc:
             if queue_msg[0] is not None:
                 await delete_message_safe(ctrl.tg, chat_id, queue_msg[0])
             await send_topic_message(

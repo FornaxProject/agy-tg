@@ -16,6 +16,7 @@ from agy_tg.admin_ui import (
     render_users_list,
 )
 from agy_tg.blank_callbacks import show_screen
+from agy_tg.i18n import t
 from agy_tg.quota import QuotaRow
 from agy_tg.quota_limits import format_user_quota_summary
 from agy_tg.render import send_topic_message
@@ -39,6 +40,8 @@ async def _show_user_card(
     thread_id: int,
     msg_id: int | None,
     target_uid: int,
+    *,
+    locale: str = "en",
 ) -> bool:
     user = ctrl.user_store.get_user(target_uid)
     if user is None:
@@ -55,6 +58,7 @@ async def _show_user_card(
         default_model=ctrl.cfg.guest_default_model,
         default_effort=ctrl.cfg.guest_default_effort,
         sandbox_shell_enabled=ctrl.is_guest_shell_allowed(target_uid),
+        locale=locale,
     )
     await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
     return True
@@ -69,17 +73,18 @@ async def handle_admin_callback(
     msg_id: int | None,
     parts: tuple[str, ...],
 ) -> None:
-    """Dispatch `u:*` admin panel callbacks; fail-closed for non-owners."""
+    """Dispatch `k:*` admin panel callbacks; fail-closed for non-owners."""
+    loc = ctrl.locale_for(actor_uid)
     if not ctrl.auth.is_owner(actor_uid):
         await ctrl.tg.answer_callback_query(
-            cb_id, text="Только для администратора", show_alert=True
+            cb_id, text=t("admin.owner_only_alert", locale=loc), show_alert=True
         )
         return
     action = parts[0] if parts else "menu"
 
     if action == "menu":
         text, kb = render_access_menu(
-            ctrl.user_store.list_users(), guest_enabled=ctrl.cfg.guest_enabled
+            ctrl.user_store.list_users(), guest_enabled=ctrl.cfg.guest_enabled, locale=loc
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
@@ -90,15 +95,15 @@ async def handle_admin_callback(
         await send_topic_message(
             ctrl.tg,
             chat_id,
-            f"🔗 <b>Одноразовая инвайт-ссылка (TTL 24 ч):</b>\n\n<code>{escape_html(link)}</code>",
+            t("admin.invite_card", locale=loc, link=escape_html(link)),
             thread_id=thread_id,
         )
-        await ctrl.tg.answer_callback_query(cb_id, text="Инвайт создан")
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_invite_created", locale=loc))
         return
 
     if action == "list":
         page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-        text, kb = render_users_list(ctrl.user_store.list_users(), page=page)
+        text, kb = render_users_list(ctrl.user_store.list_users(), page=page, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -107,7 +112,7 @@ async def handle_admin_callback(
         admin_ok = await ctrl.oauth.profile_status("admin")
         guest_ok = await ctrl.oauth.profile_status("guest")
         text, kb = render_oauth_menu(
-            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled
+            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled, locale=loc
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
@@ -118,19 +123,23 @@ async def handle_admin_callback(
         admin_ok = await ctrl.oauth.profile_status("admin")
         guest_ok = await ctrl.oauth.profile_status("guest")
         text, kb = render_oauth_menu(
-            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled
+            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled, locale=loc
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(
-            cb_id, text="Вход отменён" if cancelled else "Нет активного входа"
+            cb_id,
+            text=t(
+                "admin.toast_login_cancelled" if cancelled else "admin.toast_no_active_login",
+                locale=loc,
+            ),
         )
         return
 
     if action == "login" and len(parts) > 1 and parts[1] in ("admin", "guest"):
         profile = parts[1]
-        await ctrl.tg.answer_callback_query(cb_id, text="Запускаю Google OAuth...")
-        url = await ctrl.oauth.start_login(chat_id, thread_id, profile)
-        text, kb = render_oauth_prompt(profile, url)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_oauth_starting", locale=loc))
+        url = await ctrl.oauth.start_login(chat_id, thread_id, profile, locale=loc)
+        text, kb = render_oauth_prompt(profile, url, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         return
 
@@ -140,50 +149,57 @@ async def handle_admin_callback(
         admin_ok = await ctrl.oauth.profile_status("admin")
         guest_ok = await ctrl.oauth.profile_status("guest")
         text, kb = render_oauth_menu(
-            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled
+            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled, locale=loc
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
-        await ctrl.tg.answer_callback_query(cb_id, text=f"Выход выполнен ({profile})")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("admin.toast_logout_done", locale=loc, profile=profile)
+        )
         return
 
     if len(parts) < 2 or not parts[1].lstrip("-").isdigit():
-        await ctrl.tg.answer_callback_query(cb_id, text="Некорректный запрос")
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("admin.toast_invalid_request", locale=loc)
+        )
         return
     target_uid = int(parts[1])
     target = ctrl.user_store.get_user(target_uid)
     if target is None:
-        await ctrl.tg.answer_callback_query(cb_id, text="Пользователь не найден")
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_user_not_found", locale=loc))
         return
 
     if action == "view":
-        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
+        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
         await ctrl.tg.answer_callback_query(cb_id)
         return
 
     if action == "appr":
         if target.role != "owner":
             ctrl.user_store.set_role(target_uid, "guest", approved_by=actor_uid)
+            guest_loc = ctrl.locale_for(target_uid)
             with contextlib.suppress(TelegramApiError):
                 await send_topic_message(
-                    ctrl.tg, target_uid, "✅ <b>Доступ одобрен!</b> Нажмите /start для начала."
+                    ctrl.tg, target_uid, t("admin.guest_approved_dm", locale=guest_loc)
                 )
-        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
-        await ctrl.tg.answer_callback_query(cb_id, text="Доступ выдан (Гость)")
+        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_access_granted", locale=loc))
         return
 
     if action == "ban":
         if target.role == "owner":
-            await ctrl.tg.answer_callback_query(cb_id, text="Нельзя заблокировать владельца")
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_cannot_ban_owner", locale=loc)
+            )
             return
         await ctrl.revoke_user_access(target_uid)
-        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
-        await ctrl.tg.answer_callback_query(cb_id, text="Доступ отозван")
+        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_access_revoked", locale=loc))
         return
 
     if action == "m":
         cur_m, _ = ctrl.auth.effective_model_and_effort(target)
         models = await ctrl.get_available_models()
-        text, kb = render_user_model_picker(target, models, current_model=cur_m)
+        text, kb = render_user_model_picker(target, models, current_model=cur_m, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -196,16 +212,20 @@ async def handle_admin_callback(
             _, cur_e = ctrl.auth.effective_model_and_effort(target)
             ctrl.user_store.set_user_model(target_uid, choice.id, cur_e)
             await ctrl.sync_guest_session_model(target_uid)
-            await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
-            await ctrl.tg.answer_callback_query(cb_id, text=f"Модель: {choice.name}")
+            await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_model_set", locale=loc, name=choice.name)
+            )
         else:
-            await ctrl.tg.answer_callback_query(cb_id, text="Модель недоступна")
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_model_unavailable", locale=loc)
+            )
         return
 
     if action == "e":
         _, cur_e = ctrl.auth.effective_model_and_effort(target)
         text, kb = render_user_effort_picker(
-            target, ctrl.acp.available_efforts, current_effort=cur_e
+            target, ctrl.acp.available_efforts, current_effort=cur_e, locale=loc
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
@@ -216,13 +236,15 @@ async def handle_admin_callback(
         cur_m, _ = ctrl.auth.effective_model_and_effort(target)
         ctrl.user_store.set_user_model(target_uid, cur_m, effort)
         await ctrl.sync_guest_session_model(target_uid)
-        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
-        await ctrl.tg.answer_callback_query(cb_id, text=f"Мышление: {effort}")
+        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("admin.toast_effort_set", locale=loc, effort=effort)
+        )
         return
 
     if action in ("l5", "lw"):
         win = "5h" if action == "l5" else "7d"
-        text, kb = render_user_limit_picker(target, window=win)
+        text, kb = render_user_limit_picker(target, window=win, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -232,17 +254,15 @@ async def handle_admin_callback(
         lim5 = pct if win == "5h" else target.limit_5h_pct
         limw = pct if win == "7d" else target.limit_weekly_pct
         ctrl.user_store.set_user_limits(target_uid, limit_5h_pct=lim5, limit_weekly_pct=limw)
-        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
-        await ctrl.tg.answer_callback_query(cb_id, text="Лимит обновлён")
+        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_limit_updated", locale=loc))
         return
 
     if action == "sh":
         new_val = not ctrl.is_guest_shell_allowed(target_uid)
         ctrl.user_store.set_user_sandbox_shell(target_uid, new_val)
-        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid)
-        toast = (
-            "Песочница Python/Vision включена" if new_val else "Песочница переведена в режим чата"
-        )
+        await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
+        toast = t("admin.toast_sandbox_on" if new_val else "admin.toast_sandbox_off", locale=loc)
         await ctrl.tg.answer_callback_query(cb_id, text=toast)
         return
 
