@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from agy_tg.acp_types import ModelChoice
+from agy_tg.auth import scrub_sensitive_text
 from agy_tg.commands import label_cwd
 from agy_tg.i18n import t
 from agy_tg.quota import QuotaRow, format_quota_html
@@ -44,7 +45,6 @@ def guest_reply_keyboard(locale: str = "en") -> dict[str, Any]:
 
 
 REPLY_KEYBOARD: dict[str, Any] = reply_keyboard("ru")
-GUEST_REPLY_KEYBOARD: dict[str, Any] = guest_reply_keyboard("ru")
 
 CB_NAV = CallbackCodec("n")
 CB_PROJECT = CallbackCodec("p")
@@ -287,9 +287,15 @@ def render_guest_quota_screen(html_text: str, *, locale: str = "en") -> tuple[st
     return html_text, kb.build()
 
 
-def render_quota_error(exc: Exception, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
+def render_quota_error(
+    exc: Exception, *, locale: str = "en", is_guest: bool = False
+) -> tuple[str, dict[str, Any]]:
     """Build quota error card with Retry and Back buttons."""
-    text = f"{t('quota.error_title', locale=locale)}\n\n<code>{escape_html(str(exc))}</code>"
+    if is_guest:
+        text = t("quota.guest_error_generic", locale=locale)
+    else:
+        safe_err = scrub_sensitive_text(str(exc))[:400]
+        text = f"{t('quota.error_title', locale=locale)}\n\n<code>{escape_html(safe_err)}</code>"
     kb = InlineKeyboardBuilder()
     kb.row(
         styled_btn(t("menu.refresh", locale=locale), CB_NAV.encode("quota_ref"), style="primary"),

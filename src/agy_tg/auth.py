@@ -13,6 +13,7 @@ from typing import Any
 
 from agy_tg.config import Settings
 from agy_tg.store import SessionStore
+from agy_tg.tg_kit.logging import scrub_tokens
 from agy_tg.user_store import UserRecord, UserStore
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -20,19 +21,27 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"inv_[A-Za-z0-9_-]{8,}"), "inv_<REDACTED>"),
     (re.compile(r"\b(code|access_token|refresh_token)=[^&\s\"']+"), r"\1=<REDACTED>"),
     (re.compile(r"4/0[A-Za-z0-9_-]{12,}"), "4/0<REDACTED>"),
+    (re.compile(r"4%2[Ff]0[A-Za-z0-9_%-]{12,}"), "4%2F0<REDACTED>"),
 )
+
+
+def scrub_sensitive_text(value: str) -> str:
+    """Redact bot tokens, invite/claim secrets, and Google OAuth codes from text."""
+    out = scrub_tokens(value)
+    for pattern, repl in _SECRET_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
 
 
 def _scrub(value: Any) -> Any:
     if isinstance(value, str):
-        out = value
-        for pattern, repl in _SECRET_PATTERNS:
-            out = pattern.sub(repl, out)
-        return out
+        return scrub_sensitive_text(value)
     if isinstance(value, dict):
         return {k: _scrub(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_scrub(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub(v) for v in value)
     return value
 
 
@@ -139,7 +148,11 @@ class AuthManager:
         if self.is_owner(user_id):
             return "owner"
         rec = self.user_store.get_user(user_id)
-        return rec.role if rec is not None else None
+        if rec is None:
+            return None
+        if rec.role == "owner" and self.cfg.owner_id is not None:
+            return None
+        return rec.role
 
     def can_use_chat(self, actor: ActorInfo) -> bool:
         """Owners can use DM & supergroups; guests are strictly DM-only."""
@@ -196,7 +209,7 @@ class AuthManager:
         self, actor: ActorInfo, raw_token: str, *, now: datetime | None = None
     ) -> UserRecord | None:
         existing = self.user_store.get_user(actor.user_id)
-        if existing is not None and existing.role == "banned":
+        if existing is not None and existing.role in ("banned", "owner", "guest"):
             return None
         inv = self.user_store.consume_invite(hash_token(raw_token), actor.user_id, now=now)
         if inv is None:

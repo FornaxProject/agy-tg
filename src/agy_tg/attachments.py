@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import mimetypes
+import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -42,9 +45,50 @@ MAX_PHOTO_BYTES = 10 * 1024 * 1024
 MAX_DOC_BYTES = 20 * 1024 * 1024
 
 _BLOCKED_NAMES: frozenset[str] = frozenset(
-    {".env", "env", "id_ed25519", "id_rsa", "authorized_keys", "antigravity-oauth-token"}
+    {
+        ".env",
+        "env",
+        "id_ed25519",
+        "id_rsa",
+        "authorized_keys",
+        "antigravity-oauth-token",
+        "settings.json",
+        "state.db",
+    }
 )
 _BLOCKED_PARTS: frozenset[str] = frozenset({".ssh", ".gnupg", ".config", ".aws", ".git"})
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def is_valid_session_id(session_id: str) -> bool:
+    """Return True when session_id is a safe single path segment without traversal."""
+    return (
+        bool(session_id)
+        and ".." not in session_id
+        and bool(_SAFE_SESSION_ID_RE.fullmatch(session_id))
+    )
+
+
+def read_file_nofollow(path: Path, *, max_bytes: int) -> bytes:
+    """Read a regular file without following symlinks and enforcing a hard byte limit."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("Refusing non-regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"File exceeds {max_bytes} byte limit")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > max_bytes:
+        raise ValueError(f"File exceeds {max_bytes} byte limit")
+    return data
+
 
 _FILE_LINK_RE = re.compile(r"!?\[[^\]]*\]\(file://([^)\s#]+)(?:#[^)\s]*)?\)")
 _MD_IMG_ABS_RE = re.compile(r"!\[[^\]]*\]\((/[^)\s]+)\)")
@@ -60,18 +104,15 @@ def allowed_roots(
     settings: Settings, rec: SessionRecord, *, is_guest: bool = False
 ) -> tuple[Path, ...]:
     """Return allowed base directories for outbound attachments of a session."""
+    candidates: list[Path] = []
     if is_guest:
-        candidates = [
-            settings.guest_data_root / "users" / str(rec.user_id),
-            guest_brain_root(settings) / rec.session_id,
-        ]
+        candidates.append(settings.guest_data_root / "users" / str(rec.user_id))
+        if is_valid_session_id(rec.session_id):
+            candidates.append(guest_brain_root(settings) / rec.session_id)
     else:
-        candidates = [
-            settings.brain_root / rec.session_id,
-            Path(rec.cwd),
-            settings.scratch_dir,
-            *(Path(d) for d in rec.extra_dirs),
-        ]
+        if is_valid_session_id(rec.session_id):
+            candidates.append(settings.brain_root / rec.session_id)
+        candidates.extend([Path(rec.cwd), settings.scratch_dir, *(Path(d) for d in rec.extra_dirs)])
     resolved: list[Path] = []
     for cand in candidates:
         try:
@@ -85,6 +126,8 @@ def allowed_roots(
 def is_safe_path(path: Path, roots: tuple[Path, ...]) -> Path | None:
     """Resolve and validate that path stays inside allowed roots and is not a secret."""
     try:
+        if path.is_symlink():
+            return None
         resolved = path.resolve(strict=True)
     except OSError:
         return None
@@ -142,12 +185,16 @@ async def send_file_to_telegram(
     reply_markup: dict[str, Any] | None = None,
 ) -> int | None:
     """Upload one local file to Telegram as photo or document."""
-    size = path.stat().st_size
     limit = MAX_PHOTO_BYTES if as_photo else MAX_DOC_BYTES
-    if size <= 0 or size > limit:
+    try:
+        data = await asyncio.to_thread(read_file_nofollow, path, max_bytes=limit)
+    except (OSError, ValueError):
+        log.warning("attachment_read_skipped", path=path.name, as_photo=as_photo)
+        return None
+    size = len(data)
+    if size <= 0:
         log.warning("attachment_size_skipped", path=path.name, size=size, as_photo=as_photo)
         return None
-    data = path.read_bytes()
     form: dict[str, str] = {"chat_id": str(chat_id)}
     if thread_id > 0:
         form["message_thread_id"] = str(thread_id)
@@ -175,7 +222,16 @@ async def send_photo_batch(
     locale: str = "en",
 ) -> int:
     """Send 1..10 images as Telegram photo(s) with an optional Originals button."""
-    valid = [p for p in photos[:10] if 0 < p.stat().st_size <= MAX_PHOTO_BYTES]
+    valid: list[Path] = []
+    for p in photos[:10]:
+        try:
+            if p.is_symlink():
+                continue
+            size = p.stat().st_size
+        except OSError:
+            continue
+        if 0 < size <= MAX_PHOTO_BYTES:
+            valid.append(p)
     if not valid:
         return 0
     btn_label = (
@@ -205,11 +261,22 @@ async def send_photo_batch(
     media_items: list[dict[str, str]] = []
     files: dict[str, tuple[str, bytes, str]] = {}
     for idx, photo in enumerate(valid):
+        try:
+            raw_bytes = await asyncio.to_thread(
+                read_file_nofollow, photo, max_bytes=MAX_PHOTO_BYTES
+            )
+        except (OSError, ValueError):
+            log.warning("attachment_batch_read_skipped", path=photo.name)
+            continue
+        if not raw_bytes:
+            continue
         attach_key = f"f{idx}"
         media_items.append(
             {"type": "photo", "media": f"attach://{attach_key}", "caption": photo.name}
         )
-        files[attach_key] = (photo.name, photo.read_bytes(), _guess_mime(photo))
+        files[attach_key] = (photo.name, raw_bytes, _guess_mime(photo))
+    if not media_items:
+        return 0
     form: dict[str, str] = {
         "chat_id": str(chat_id),
         "media": json.dumps(media_items, ensure_ascii=False),

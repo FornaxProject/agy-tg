@@ -7,8 +7,10 @@ umask 0007
 readonly GUEST_USER="agy-guest"
 readonly GUEST_HOME="/var/lib/agy-guest"
 readonly OWNER_USER="<BOT_USER>"
-readonly AGY_BIN="/usr/local/bin/agy"
-readonly SAFE_PATH="/usr/local/bin:/usr/bin:/bin"
+readonly AGY_BIN_DIR="/usr/local/libexec/agy-guest"
+readonly AGY_BIN="${AGY_BIN_DIR}/agy"
+readonly SAFE_PATH="/usr/bin:/bin"
+readonly SETTINGS_FILE="${GUEST_HOME}/.gemini/antigravity-cli/settings.json"
 readonly TOKEN_FILE="${GUEST_HOME}/.gemini/antigravity-cli/antigravity-oauth-token"
 
 if [[ $# -ne 1 ]]; then
@@ -34,59 +36,72 @@ run_guest_acp() {
         fi
     fi
 
-    if [[ -x /usr/bin/bwrap ]]; then
-        local bwrap_args=(
-            --ro-bind / /
-            --dev /dev
-            --proc /proc
-            --tmpfs /tmp
-            --tmpfs /home
-            --bind "$GUEST_HOME" "$GUEST_HOME"
-            --die-with-parent
-        )
-        if [[ -n "$user_dir" ]]; then
-            bwrap_args+=(
-                --tmpfs "${GUEST_HOME}/users"
-                --bind "$user_dir" "$user_dir"
-            )
+    if [[ ! -x /usr/bin/bwrap ]]; then
+        if [[ "${AGY_GUEST_ALLOW_UNSANDBOXED:-0}" == "1" ]]; then
+            run_as_guest "$AGY_BIN" acp --sandbox --process-per-session --include-default-customizations=false
         fi
-        run_as_guest /usr/bin/bwrap "${bwrap_args[@]}" \
-            "$AGY_BIN" acp --sandbox --process-per-session --include-default-customizations=false
+        echo "refusing to start guest acp without /usr/bin/bwrap (install bubblewrap)" >&2
+        exit 78
     fi
-    run_as_guest "$AGY_BIN" acp --sandbox --process-per-session --include-default-customizations=false
+
+    local bwrap_args=(
+        --unshare-pid
+        --unshare-ipc
+        --new-session
+        --ro-bind / /
+        --dev /dev
+        --proc /proc
+        --tmpfs /tmp
+        --tmpfs /home
+        --bind "$GUEST_HOME" "$GUEST_HOME"
+        --die-with-parent
+    )
+    if [[ -f "$SETTINGS_FILE" ]]; then
+        bwrap_args+=(--ro-bind "$SETTINGS_FILE" "$SETTINGS_FILE")
+    fi
+    if [[ -n "$user_dir" ]]; then
+        bwrap_args+=(
+            --tmpfs "${GUEST_HOME}/users"
+            --bind "$user_dir" "$user_dir"
+        )
+    fi
+    run_as_guest /usr/bin/bwrap "${bwrap_args[@]}" \
+        "$AGY_BIN" acp --sandbox --process-per-session --include-default-customizations=false
 }
 
 sync_agy_binary() {
-    local owner_home src real_src magic
+    local owner_home src real_src tmp_bin magic
     owner_home="$(getent passwd "$OWNER_USER" | cut -d: -f6)"
     if [[ -z "$owner_home" || ! -d "$owner_home" ]]; then
         echo "owner home not found for ${OWNER_USER}" >&2
         exit 1
     fi
     src="${owner_home}/.local/bin/agy"
-    if [[ ! -f "$src" ]]; then
-        echo "owner agy binary missing: ${src}" >&2
+    real_src="$(sudo -u "$OWNER_USER" -H readlink -f -- "$src" 2>/dev/null || true)"
+    if [[ -z "$real_src" || "$real_src" != "${owner_home}/"* ]]; then
+        echo "refusing missing or out-of-home binary: ${src}" >&2
         exit 1
     fi
-    real_src="$(readlink -f -- "$src")"
-    if [[ "$real_src" != "${owner_home}/"* || ! -f "$real_src" ]]; then
-        echo "refusing binary outside owner home" >&2
+    install -d -m 0750 -o root -g "$GUEST_USER" -- "$AGY_BIN_DIR"
+    tmp_bin="$(mktemp "${AGY_BIN_DIR}/.agy.tmp.XXXXXX")"
+    trap 'rm -f -- "${tmp_bin:-}"' RETURN
+    if ! sudo -u "$OWNER_USER" -H cat -- "$real_src" > "$tmp_bin"; then
+        echo "failed to read owner binary as ${OWNER_USER}" >&2
         exit 1
     fi
-    if [[ "$(stat -c '%U' -- "$real_src")" != "$OWNER_USER" ]]; then
-        echo "refusing binary not owned by ${OWNER_USER}" >&2
-        exit 1
-    fi
-    magic="$(od -An -tx1 -N4 -- "$real_src" | tr -d ' \n')"
+    magic="$(od -An -tx1 -N4 -- "$tmp_bin" | tr -d ' \n')"
     if [[ "$magic" != "7f454c46" ]]; then
         echo "refusing non-ELF binary" >&2
         exit 1
     fi
-    if [[ -f "$AGY_BIN" ]] && cmp -s -- "$real_src" "$AGY_BIN"; then
+    if [[ -f "$AGY_BIN" ]] && cmp -s -- "$tmp_bin" "$AGY_BIN"; then
         echo "up-to-date"
         return 0
     fi
-    install -m 0755 -o root -g root -- "$real_src" "$AGY_BIN"
+    chown "root:${GUEST_USER}" -- "$tmp_bin"
+    chmod 0750 -- "$tmp_bin"
+    mv -f -- "$tmp_bin" "$AGY_BIN"
+    tmp_bin=""
     echo "synced"
 }
 

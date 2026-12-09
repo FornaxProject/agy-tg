@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,7 +38,12 @@ class SessionStore:
 
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(db_path.parent, 0o700)
         self._conn = sqlite3.connect(str(db_path))
+        with contextlib.suppress(OSError):
+            os.chmod(db_path, 0o600)
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(
             """
@@ -155,6 +162,7 @@ class SessionStore:
         *,
         user_id: int | None = None,
         include_legacy_unowned: bool = False,
+        exact_only: bool = False,
     ) -> SessionRecord | None:
         """Look up a historical session by exact session_id or unique prefix, scoped by user_id."""
         if not session_id_or_prefix:
@@ -172,8 +180,8 @@ class SessionStore:
             f"SELECT {_SELECT_COLS} FROM session_history WHERE session_id = ?{user_clause}",
             exact_params,
         ).fetchone()
-        if row is not None:
-            return self._to_record(row)
+        if row is not None or exact_only:
+            return self._to_record(row) if row is not None else None
         escaped = session_id_or_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like_params: tuple[object, ...] = (
             (f"{escaped}%", user_id) if user_id is not None else (f"{escaped}%",)
@@ -223,11 +231,17 @@ class SessionStore:
                 extra_dirs = excluded.extra_dirs,
                 model = excluded.model,
                 effort = excluded.effort,
-                title = CASE WHEN excluded.title != '' THEN excluded.title ELSE sessions.title END,
+                title = CASE
+                    WHEN excluded.title != '' THEN excluded.title
+                    WHEN excluded.session_id = sessions.session_id THEN sessions.title
+                    ELSE ''
+                END,
                 updated_at = excluded.updated_at,
                 mode = excluded.mode,
                 user_id = CASE
-                    WHEN excluded.user_id != 0 THEN excluded.user_id ELSE sessions.user_id
+                    WHEN excluded.user_id != 0 THEN excluded.user_id
+                    WHEN excluded.session_id = sessions.session_id THEN sessions.user_id
+                    ELSE 0
                 END
             """,
             params,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import gc
 import importlib
 import importlib.util
@@ -15,8 +14,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
+from agy_tg.auth import scrub_sensitive_text
 from agy_tg.i18n import t
-from agy_tg.render import delete_message_safe, download_telegram_file_b64, send_topic_message
+from agy_tg.render import (
+    delete_message_safe,
+    download_telegram_file_bytes,
+    send_topic_message,
+)
 from agy_tg.tg_kit.markup import escape_html
 
 if TYPE_CHECKING:
@@ -48,7 +52,7 @@ class VoiceTranscriber:
     def __init__(
         self,
         *,
-        model_name: str = "base",
+        model_name: str = "small",
         language: str | None = None,
         idle_unload_sec: int = 600,
         model_factory: Callable[[str], _WhisperModelLike] | None = None,
@@ -149,10 +153,10 @@ async def transcribe_telegram_voice(
             ctrl.tg, chat_id, t("voice.disabled", locale=loc), thread_id=thread_id
         )
         return None
+    is_guest = ctrl.is_guest_user(user_id)
     if not ctrl.voice.is_available():
-        await send_topic_message(
-            ctrl.tg, chat_id, t("voice.unavailable", locale=loc), thread_id=thread_id
-        )
+        key = "voice.unavailable_guest" if is_guest else "voice.unavailable"
+        await send_topic_message(ctrl.tg, chat_id, t(key, locale=loc), thread_id=thread_id)
         return None
     if size > ctrl.cfg.voice_max_bytes:
         limit_mb = ctrl.cfg.voice_max_bytes // (1024 * 1024)
@@ -169,29 +173,29 @@ async def transcribe_telegram_voice(
     )
     tmp_path: Path | None = None
     try:
-        b64 = await download_telegram_file_b64(
+        raw_bytes = await download_telegram_file_bytes(
             ctrl.tg,
             ctrl.cfg.bot_token.get_secret_value(),
             file_id,
             proxy=ctrl.cfg.proxy,
+            max_bytes=ctrl.cfg.voice_max_bytes,
         )
-        raw_bytes = base64.b64decode(b64)
-        if len(raw_bytes) > ctrl.cfg.voice_max_bytes:
-            raise ValueError("audio exceeds maximum size limit")
         with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
             tmp.write(raw_bytes)
             tmp_path = Path(tmp.name)
         transcript = await ctrl.voice.transcribe_file(tmp_path)
     except Exception as exc:
-        log.warning("voice_transcription_failed", chat_id=chat_id, err=str(exc))
+        log.warning(
+            "voice_transcription_failed", chat_id=chat_id, err=scrub_sensitive_text(str(exc))
+        )
         if status_mid is not None:
             await delete_message_safe(ctrl.tg, chat_id, status_mid)
-        await send_topic_message(
-            ctrl.tg,
-            chat_id,
-            f"{t('voice.failed', locale=loc)}\n<code>{escape_html(str(exc)[:200])}</code>",
-            thread_id=thread_id,
-        )
+        if is_guest:
+            err_html = t("voice.failed_guest", locale=loc)
+        else:
+            safe_err = scrub_sensitive_text(str(exc))[:200]
+            err_html = f"{t('voice.failed', locale=loc)}\n<code>{escape_html(safe_err)}</code>"
+        await send_topic_message(ctrl.tg, chat_id, err_html, thread_id=thread_id)
         return None
     finally:
         if tmp_path is not None:

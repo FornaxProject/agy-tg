@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import html
+import re
 from typing import Any
 
 import httpx
@@ -17,6 +19,7 @@ __all__ = [
     "chunk_markdown",
     "delete_message_safe",
     "download_telegram_file_b64",
+    "download_telegram_file_bytes",
     "edit_message_safe",
     "md_to_tg_html",
     "render_status_html",
@@ -24,6 +27,8 @@ __all__ = [
     "send_topic_message",
     "stop_keyboard",
 ]
+
+_HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 
 
 def render_status_html(
@@ -86,9 +91,10 @@ async def send_topic_message(
         payload["reply_markup"] = reply_markup
     try:
         res = await client.call_method("sendMessage", payload)
-    except TelegramApiError:
-        if parse_mode:
+    except TelegramApiError as exc:
+        if parse_mode and (exc.status_code in (None, 400) or "parse" in str(exc).lower()):
             payload.pop("parse_mode", None)
+            payload["text"] = html.unescape(_HTML_TAG_RE.sub("", text))
             res = await client.call_method("sendMessage", payload)
         else:
             raise
@@ -141,8 +147,10 @@ async def send_markdown_reply(
     """Send agent response chunked cleanly, attaching .md file when very long."""
     body = markdown_text.strip() or t("turn.empty_reply", locale=locale)
     if len(body) > 12000:
+        preview_chunks = chunk_markdown(body, max_len=3000)
+        preview_md = preview_chunks[0] if preview_chunks else body[:3000]
         summary = (
-            md_to_tg_html(body[:3000], locale=locale)
+            md_to_tg_html(preview_md, locale=locale)
             + f"\n\n{t('turn.full_reply_note', locale=locale)}\n"
             + footer_html
         )
@@ -165,6 +173,43 @@ async def send_markdown_reply(
         await send_topic_message(client, chat_id, rendered, thread_id=thread_id)
 
 
+async def download_telegram_file_bytes(
+    client: TelegramClient,
+    bot_token: str,
+    file_id: str,
+    *,
+    proxy: str | None = None,
+    max_bytes: int | None = None,
+) -> bytes:
+    """Fetch a Telegram photo/file by file_id without ever exposing bot_token in errors."""
+    info = await client.call_method("getFile", {"file_id": file_id})
+    if (
+        not isinstance(info, dict)
+        or not isinstance(info.get("file_path"), str)
+        or not info["file_path"]
+    ):
+        raise TelegramApiError("Telegram getFile returned invalid file_path")
+    file_path = info["file_path"]
+    url = f"https://api.telegram.org/file/bot{bot_token}/{file_path}"
+    try:
+        async with httpx.AsyncClient(timeout=30.0, proxy=proxy) as http:
+            resp = await http.get(url)
+            resp.raise_for_status()
+            raw = resp.content
+    except httpx.HTTPStatusError as exc:
+        raise TelegramApiError(
+            f"Telegram file download HTTP {exc.response.status_code}",
+            status_code=exc.response.status_code,
+        ) from None
+    except httpx.HTTPError as exc:
+        raise TelegramApiError(
+            f"Telegram file download transport error: {type(exc).__name__}"
+        ) from None
+    if max_bytes is not None and len(raw) > max_bytes:
+        raise ValueError("Downloaded file exceeds maximum size limit")
+    return raw
+
+
 async def download_telegram_file_b64(
     client: TelegramClient,
     bot_token: str,
@@ -173,10 +218,5 @@ async def download_telegram_file_b64(
     proxy: str | None = None,
 ) -> str:
     """Fetch a Telegram photo/file by file_id and return base64 string."""
-    info = await client.call_method("getFile", {"file_id": file_id})
-    file_path = str(info["file_path"])
-    url = f"https://api.telegram.org/file/bot{bot_token}/{file_path}"
-    async with httpx.AsyncClient(timeout=30.0, proxy=proxy) as http:
-        resp = await http.get(url)
-        resp.raise_for_status()
-        return base64.b64encode(resp.content).decode("ascii")
+    raw = await download_telegram_file_bytes(client, bot_token, file_id, proxy=proxy)
+    return base64.b64encode(raw).decode("ascii")

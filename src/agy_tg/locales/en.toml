@@ -252,6 +252,7 @@ sandbox_aborted_empty = "⚠️ Response was interrupted by sandbox restrictions
 sandbox_aborted_tail = "⚠️ <i>The last step was interrupted by sandbox restrictions.</i>"
 stopped = "🚫 Turn was stopped."
 agent_error_title = "❌ <b>Agent error</b>"
+guest_agent_error = "❌ <b>An internal error occurred while processing your request.</b> Please try again later."
 callout_note = "ℹ️ <b>Note</b>"
 callout_tip = "💡 <b>Tip</b>"
 callout_important = "❗ <b>Important</b>"
@@ -281,6 +282,7 @@ pool_exhausted = "🔴 <b>{label}:</b> <code>0%</code> <i>(shared pool exhausted
 unlimited = "🟢 <b>{label}:</b> unlimited · turns: <code>{turns}</code> · reset <code>{reset}</code>"
 used_detail = "   <i>used {used:.1f}% / {cap:.0f}% · turns: {turns} · reset {reset}</i>"
 error_title = "❌ <b>Quota error</b>"
+guest_error_generic = "❌ <b>Quota information is temporarily unavailable.</b> Please try again later."
 updated_toast = "Quotas refreshed"
 
 [pinned]
@@ -325,6 +327,7 @@ Just type a question or send a photo/document in chat.
 • /chat — start a new conversation
 • /sessions — switch between your conversations
 • /artifacts — generated files and artifacts
+• /quota — your personal quota limit
 • /cancel — stop the current response
 • /close — close the current conversation (saved in history)"""
 owner_help = """🚀 <b>Antigravity · Bridge</b>
@@ -341,6 +344,7 @@ Mode: <b>Turbo (no sandbox)</b> + strict <b>RULE_ZERO</b> compliance.
 • /artifacts — current session artifacts & files
 • /model · /effort — model & reasoning effort
 • /quota — quota remaining & reset
+• /access — access control, guests & OAuth
 • /cancel — stop active turn
 • /close — close topic session
 
@@ -367,9 +371,11 @@ action_failed = "⚠️ <b>Action failed:</b>\n<code>{err}</code>"
 [voice]
 disabled = "🎙 <b>Voice messages are disabled in configuration.</b>"
 unavailable = "⚠️ <b>Voice recognition unavailable:</b> install extra <code>voice</code> (<code>uv sync --extra voice</code>)."
+unavailable_guest = "⚠️ <b>Voice recognition is currently unavailable.</b>"
 too_large = "⚠️ <b>Audio file is too large</b> (max {limit_mb} MB)."
 recognizing = "🎙 <i>Transcribing voice message…</i>"
 failed = "❌ <b>Failed to transcribe voice:</b>"
+failed_guest = "❌ <b>Failed to transcribe voice message.</b> Please try again or send text."
 empty = "🎙 <i>Could not recognize speech in this message.</i>"
 recognized = "🎙 <b>Transcribed:</b>"
 
@@ -387,4 +393,5 @@ steering_sent = "🔄 <b>Follow-up sent to active turn</b>"
 lang_switched = "🌐 Language switched to English"
 panel_enabled = "🚀 <b>Quick-access bar enabled</b>"
 session_error_title = "Failed to start agent session"
+guest_internal_error = "Action failed. Please try again later."
 cancel = "❌ Cancel"

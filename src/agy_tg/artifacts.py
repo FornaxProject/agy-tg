@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,14 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from agy_tg.attachments import IMAGE_EXTS, send_file_to_telegram
+from agy_tg.attachments import (
+    IMAGE_EXTS,
+    allowed_roots,
+    is_safe_path,
+    is_valid_session_id,
+    read_file_nofollow,
+    send_file_to_telegram,
+)
 from agy_tg.blank_callbacks import show_screen
 from agy_tg.i18n import t
 from agy_tg.render import send_markdown_reply, send_topic_message
@@ -23,6 +31,8 @@ log = structlog.get_logger(__name__)
 
 CB_ART = CallbackCodec("a")
 _PAGE_SIZE = 5
+_MAX_VIEW_BYTES = 512 * 1024
+_MAX_META_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,34 +69,50 @@ def format_size(size: int, *, locale: str = "en") -> str:
 
 def discover_artifacts(brain_root: Path, session_id: str) -> list[ArtifactInfo]:
     """List top-level user-facing artifacts in the session brain directory."""
+    if not is_valid_session_id(session_id):
+        return []
     sdir = brain_root / session_id
-    if not sdir.is_dir():
+    if sdir.is_symlink() or not sdir.is_dir():
+        return []
+    try:
+        sdir_resolved = sdir.resolve(strict=True)
+    except OSError:
         return []
     items: list[ArtifactInfo] = []
-    for entry in sdir.iterdir():
-        if not entry.is_file() or entry.name.startswith("."):
+    try:
+        entries = list(sdir_resolved.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if entry.name.startswith(".") or entry.name.endswith(".metadata.json"):
             continue
-        if entry.name.endswith(".metadata.json"):
+        safe = is_safe_path(entry, (sdir_resolved,))
+        if safe is None:
             continue
-        meta_path = entry.with_name(f"{entry.name}.metadata.json")
+        meta_path = sdir_resolved / f"{safe.name}.metadata.json"
         summary = ""
         user_facing = True
         request_feedback = False
-        if meta_path.is_file():
+        if not meta_path.is_symlink() and meta_path.is_file():
             try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                summary = str(meta.get("summary") or meta.get("Summary") or "").strip()
-                user_facing = bool(meta.get("userFacing", meta.get("UserFacing", True)))
-                request_feedback = bool(
-                    meta.get("requestFeedback", meta.get("RequestFeedback", False))
-                )
-            except (OSError, json.JSONDecodeError):
+                if meta_path.resolve(strict=True).is_relative_to(sdir_resolved):
+                    raw_meta = read_file_nofollow(meta_path, max_bytes=_MAX_META_BYTES)
+                    meta = json.loads(raw_meta.decode("utf-8"))
+                    summary = str(meta.get("summary") or meta.get("Summary") or "").strip()
+                    user_facing = bool(meta.get("userFacing", meta.get("UserFacing", True)))
+                    request_feedback = bool(
+                        meta.get("requestFeedback", meta.get("RequestFeedback", False))
+                    )
+            except (OSError, ValueError, json.JSONDecodeError):
                 pass
-        stat = entry.stat()
+        try:
+            stat = safe.stat()
+        except OSError:
+            continue
         items.append(
             ArtifactInfo(
-                path=entry,
-                name=entry.name,
+                path=safe,
+                name=safe.name,
                 size=stat.st_size,
                 summary=summary,
                 user_facing=user_facing,
@@ -215,10 +241,22 @@ async def handle_artifact_callback(
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("artifacts.toast_sending_originals", locale=loc)
         )
+        is_guest = ctrl.is_guest_user(actor_uid)
+        rec_orig = ctrl.store.get(chat_id, thread_id)
+        if rec_orig is not None and (
+            not is_guest or actor_uid is None or rec_orig.user_id == actor_uid
+        ):
+            roots = allowed_roots(ctrl.cfg, rec_orig, is_guest=is_guest)
+        elif is_guest and actor_uid is not None:
+            g_dir = ctrl.cfg.guest_data_root / "users" / str(actor_uid)
+            roots = (g_dir.resolve(),) if g_dir.exists() else ()
+        else:
+            roots = (ctrl.cfg.scratch_dir.resolve(),) if ctrl.cfg.scratch_dir.exists() else ()
         for path in paths:
-            if path.is_file():
+            safe = is_safe_path(path, roots)
+            if safe is not None:
                 await send_file_to_telegram(
-                    ctrl.tg, chat_id, path, thread_id=thread_id, as_photo=False, caption=path.name
+                    ctrl.tg, chat_id, safe, thread_id=thread_id, as_photo=False, caption=safe.name
                 )
         return
 
@@ -247,7 +285,8 @@ async def handle_artifact_callback(
             cb_id, text=t("common.no_active_session_toast", locale=loc)
         )
         return
-    items = discover_artifacts(ctrl.brain_root_for(actor_uid), rec.session_id)
+    b_root = ctrl.brain_root_for(actor_uid)
+    items = discover_artifacts(b_root, rec.session_id)
 
     if action == "list":
         page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
@@ -261,13 +300,21 @@ async def handle_artifact_callback(
         await ctrl.tg.answer_callback_query(cb_id, text=t("artifacts.toast_not_found", locale=loc))
         return
     target = items[idx]
+    sdir = b_root / rec.session_id
+    sdir_resolved = (
+        sdir.resolve() if is_valid_session_id(rec.session_id) and sdir.is_dir() else None
+    )
+    safe_target = is_safe_path(target.path, (sdir_resolved,)) if sdir_resolved is not None else None
+    if safe_target is None:
+        await ctrl.tg.answer_callback_query(cb_id, text=t("artifacts.toast_not_found", locale=loc))
+        return
 
     if action == "dl":
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("artifacts.toast_sending_file", locale=loc, name=target.name)
         )
         await send_file_to_telegram(
-            ctrl.tg, chat_id, target.path, thread_id=thread_id, as_photo=False, caption=target.name
+            ctrl.tg, chat_id, safe_target, thread_id=thread_id, as_photo=False, caption=target.name
         )
         return
 
@@ -275,7 +322,16 @@ async def handle_artifact_callback(
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("artifacts.toast_opening_file", locale=loc, name=target.name)
         )
-        body = target.path.read_text(encoding="utf-8", errors="replace")
+        try:
+            raw = await asyncio.to_thread(
+                read_file_nofollow, safe_target, max_bytes=_MAX_VIEW_BYTES
+            )
+        except (OSError, ValueError):
+            await send_topic_message(
+                ctrl.tg, chat_id, t("artifacts.toast_not_found", locale=loc), thread_id=thread_id
+            )
+            return
+        body = raw.decode("utf-8", errors="replace")
         header = f"📝 <b>{escape_html(target.name)}</b>"
         await send_markdown_reply(ctrl.tg, chat_id, body, header, thread_id=thread_id, locale=loc)
         return

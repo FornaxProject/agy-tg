@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import structlog
 
 from agy_tg.acp_client import default_deny_permission
+from agy_tg.attachments import is_valid_session_id
 
 log = structlog.get_logger(__name__)
 
@@ -26,7 +29,27 @@ _DENIED_TOOLS: frozenset[str] = frozenset(
         "list_resources",
     }
 )
-_ALLOWED_WEB_TOOLS: frozenset[str] = frozenset({"search_web", "web_search", "fetch"})
+_ALLOWED_SEARCH_TOOLS: frozenset[str] = frozenset({"search_web", "web_search"})
+_ALLOWED_FETCH_TOOLS: frozenset[str] = frozenset({"fetch"})
+_URL_KEYS: frozenset[str] = frozenset({"url", "uri", "href", "endpoint", "target_url"})
+_BLOCKED_HOSTS: frozenset[str] = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "ip6-localhost",
+        "ip6-loopback",
+        "metadata",
+        "metadata.google.internal",
+    }
+)
+_BLOCKED_HOST_SUFFIXES: tuple[str, ...] = (
+    ".local",
+    ".internal",
+    ".localhost",
+    ".lan",
+    ".home",
+    ".arpa",
+)
 _ALLOWED_SANDBOX_TOOLS: frozenset[str] = frozenset(
     {
         "read_file",
@@ -41,21 +64,44 @@ _ALLOWED_SANDBOX_TOOLS: frozenset[str] = frozenset(
     }
 )
 _ALLOWED_SANDBOX_KINDS: frozenset[str] = frozenset({"read", "edit", "write", "delete", "move"})
-_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _BLOCKED_CMD_RE = re.compile(
-    r"(\.gemini|antigravity-oauth-token|oauth-token|\bsudo\b|\bsu\b|/home/|/root/|/etc/shadow|"
-    r"127\.0\.0\.1|\blocalhost\b|\.internal\b|\.local\b|192\.168\.|10\.\d{1,3}\.|"
-    r"172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.169\.254|"
+    r"(\.gemini|antigravity-oauth-token|oauth-token|settings\.json|/var/lib/agy-guest|"
+    r"/proc/|\bsudo\b|\bsu\b|/home/|/root/|/etc/shadow|"
+    r"127\.0\.0\.1|::1|0\.0\.0\.0|0x7f|2130706433|\blocalhost\b|\.internal\b|\.local\b|"
+    r"192\.168\.|10\.\d{1,3}\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.169\.254|"
     r"metadata\.google\.internal|authorized_keys|id_ed25519|id_rsa|agy-guest-ctl)",
     re.IGNORECASE,
 )
 _PATH_KEYS: frozenset[str] = frozenset(
-    {"path", "absolutepath", "directorypath", "searchpath", "targetfile", "file_path", "cwd"}
+    {
+        "path",
+        "absolutepath",
+        "directorypath",
+        "searchpath",
+        "targetfile",
+        "file_path",
+        "cwd",
+        "source",
+        "destination",
+        "dest",
+        "src",
+        "target",
+        "old_path",
+        "new_path",
+        "oldpath",
+        "newpath",
+        "from",
+        "to",
+        "source_path",
+        "dest_path",
+        "target_path",
+    }
 )
 _BLOCKED_NAMES: frozenset[str] = frozenset(
     {
         "antigravity-oauth-token",
         "settings.json",
+        "state.db",
         ".env",
         "env",
         "id_ed25519",
@@ -64,6 +110,46 @@ _BLOCKED_NAMES: frozenset[str] = frozenset(
     }
 )
 _BLOCKED_PARTS: frozenset[str] = frozenset({".ssh", ".gnupg", ".aws", ".config"})
+
+
+def _extract_urls(obj: Any) -> list[str]:
+    urls: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k.lower() in _URL_KEYS and isinstance(v, str) and v.strip():
+                urls.append(v.strip())
+            elif isinstance(v, dict | list):
+                urls.extend(_extract_urls(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            urls.extend(_extract_urls(item))
+    return urls
+
+
+def is_safe_fetch_url(raw_url: str) -> bool:
+    """Return True only for public http(s) URLs, blocking loopback/RFC1918/link-local SSRF."""
+    try:
+        parsed = urlparse(raw_url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host in _BLOCKED_HOSTS or host.endswith(_BLOCKED_HOST_SUFFIXES):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        return not all(lbl and (lbl[0].isdigit() or lbl.startswith("0x")) for lbl in labels)
+    return ip.is_global and not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
 
 
 def _allow_outcome(params: dict[str, Any]) -> dict[str, Any]:
@@ -115,7 +201,7 @@ class GuestPermissionGuard:
 
     def _scrub_own_brain_paths(self, cmd: str, session_id: str) -> str:
         """Mask only this session's brain directory (without '..') before blocklist check."""
-        if not session_id or ".." in session_id or not _SAFE_SESSION_ID_RE.fullmatch(session_id):
+        if not is_valid_session_id(session_id):
             return cmd
         own_brain = str(
             (self._root / ".gemini" / "antigravity-cli" / "brain" / session_id).resolve(
@@ -133,8 +219,10 @@ class GuestPermissionGuard:
     def _is_safe_shell_command(self, tc: dict[str, Any], session_id: str) -> bool:
         for key in ("args", "rawInput"):
             raw = tc.get(key)
-            if isinstance(raw, dict) and raw.get("BypassSandbox") is True:
-                return False
+            if isinstance(raw, dict):
+                for rk, rv in raw.items():
+                    if rk.lower() in ("bypasssandbox", "bypass_sandbox") and bool(rv):
+                        return False
         cmd = ""
         for key in ("args", "rawInput"):
             raw = tc.get(key)
@@ -150,14 +238,16 @@ class GuestPermissionGuard:
         scrubbed = self._scrub_own_brain_paths(cmd, session_id)
         return _BLOCKED_CMD_RE.search(scrubbed) is None
 
-    def _allowed_roots(self, owner_uid: int, session_id: str) -> tuple[Path, Path]:
+    def _allowed_roots(self, owner_uid: int, session_id: str) -> tuple[Path, ...]:
         user_dir = (self._root / "users" / str(owner_uid)).resolve(strict=False)
+        if not is_valid_session_id(session_id):
+            return (user_dir,)
         brain_dir = (self._root / ".gemini" / "antigravity-cli" / "brain" / session_id).resolve(
             strict=False
         )
-        return user_dir, brain_dir
+        return (user_dir, brain_dir)
 
-    def _is_path_allowed(self, raw_path: str, roots: tuple[Path, Path]) -> bool:
+    def _is_path_allowed(self, raw_path: str, roots: tuple[Path, ...]) -> bool:
         try:
             cand = Path(raw_path)
             if not cand.is_absolute():
@@ -181,8 +271,11 @@ class GuestPermissionGuard:
             return False
         if name == "run_command" or kind == "execute":
             return self._can_run_shell(session_id) and self._is_safe_shell_command(tc, session_id)
-        if name in _ALLOWED_WEB_TOOLS or kind == "fetch":
+        if name in _ALLOWED_SEARCH_TOOLS:
             return True
+        if name in _ALLOWED_FETCH_TOOLS or kind == "fetch":
+            urls = _extract_urls(tc.get("args")) + _extract_urls(tc.get("rawInput"))
+            return bool(urls) and all(is_safe_fetch_url(u) for u in urls)
         if name not in _ALLOWED_SANDBOX_TOOLS and kind not in _ALLOWED_SANDBOX_KINDS:
             return False
         owner_uid = self._owner_lookup(session_id)

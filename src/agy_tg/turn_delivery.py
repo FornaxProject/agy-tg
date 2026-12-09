@@ -9,7 +9,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import httpx
 import structlog
 
 from agy_tg.artifacts import ArtifactInfo, discover_artifacts, render_artifact_card
@@ -26,7 +25,7 @@ from agy_tg.attachments import (
 )
 from agy_tg.config import Settings
 from agy_tg.i18n import t
-from agy_tg.render import send_topic_message
+from agy_tg.render import download_telegram_file_bytes, send_topic_message
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.client import TelegramClient
 
@@ -95,12 +94,16 @@ async def download_incoming_document(
     file_size = int(doc.get("file_size", 0) or 0)
     if not file_id or file_size > MAX_DOC_BYTES:
         raise ValueError(t("turn.file_too_large", locale=locale))
-    info = await client.call_method("getFile", {"file_id": file_id})
-    url = f"https://api.telegram.org/file/bot{settings.bot_token.get_secret_value()}/{info['file_path']}"
-    async with httpx.AsyncClient(timeout=30.0, proxy=settings.proxy) as http:
-        resp = await http.get(url)
-        resp.raise_for_status()
-        raw = resp.content
+    try:
+        raw = await download_telegram_file_bytes(
+            client,
+            settings.bot_token.get_secret_value(),
+            file_id,
+            proxy=settings.proxy,
+            max_bytes=MAX_DOC_BYTES,
+        )
+    except ValueError:
+        raise ValueError(t("turn.file_too_large", locale=locale)) from None
     mime = str(doc.get("mime_type") or "application/octet-stream").lower()
     if mime in _INLINE_IMAGE_MIMES and len(raw) <= MAX_PHOTO_BYTES:
         return ("image", raw, mime)
@@ -108,6 +111,13 @@ async def download_incoming_document(
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", raw_name) or "upload.bin"
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / safe_name
+    if target.exists():
+        stem = target.stem
+        suffix = target.suffix
+        counter = 1
+        while (candidate := dest_dir / f"{stem}_{counter}{suffix}").exists():
+            counter += 1
+        target = candidate
     target.write_bytes(raw)
     return ("file", target, mime)
 
@@ -160,11 +170,12 @@ async def deliver_turn_files(
             tg, chat_id, images, thread_id=thread_id, originals_cb=orig_cb, locale=locale
         )
 
+    norm_created = {p.resolve(strict=False): val for p, val in created_artifacts.items()}
     sent_docs = 0
     sent_arts = 0
     for path in others:
         art_entry = art_index.get(path)
-        meta_tuple = created_artifacts.get(path)
+        meta_tuple = norm_created.get(path.resolve(strict=False))
         is_md_artifact = path.suffix.lower() == ".md" and (
             art_entry is not None or meta_tuple is not None
         )
