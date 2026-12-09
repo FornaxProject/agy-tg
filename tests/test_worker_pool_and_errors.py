@@ -47,8 +47,9 @@ class _LimitedAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
-        _ = (cwd, extra_dirs, mode)
+        _ = (cwd, extra_dirs, mode, locale)
         if self.fail_new is not None:
             raise self.fail_new
         if len(self.live) >= self.max_workers:

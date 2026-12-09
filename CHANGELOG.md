@@ -2,7 +2,26 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-09
+
+### Security
+- Rejected symlinks, path traversal, and non-regular files in artifact discovery/delivery (`O_NOFOLLOW`, `is_safe_path`, `session_id` validation, `512 KB` view cap, `settings.json`/`state.db` denylist).
+- Moved `structlog.processors.format_exc_info` ahead of token redactors, added URL-encoded Google OAuth code redaction (`4%2F0...`), removed bot-token URL exposure from Telegram file download errors, and hid raw internal exceptions from guest users.
+- Eliminated TOCTOU in `agy-guest-ctl sync-bin` by reading the owner binary as `$OWNER_USER` into a root-owned temp file and relocating the guest binary to private `/usr/local/libexec/agy-guest/agy` (`0750 root:agy-guest`).
+- Hardened guest isolation: fail-closed Bubblewrap (`exit 78` if missing) with `--unshare-pid --unshare-ipc --new-session`, read-only `settings.json` (`0440 root:agy-guest` + `--ro-bind`), SSRF URL validation for `fetch`, expanded `_PATH_KEYS`, case-insensitive `BypassSandbox`, and `0700`/`0600` permissions + exact-only session owner lookups on `state.db`.
+
+### Added
+- Explicit `AGY_TG_SHARED_QUOTA_ACCOUNT` flag (default `false`) governing `QuotaOverlapGuard` and `AGY_TG_GUEST_AGY_BIN` for tracking the private guest CLI binary.
+- Comprehensive security and reliability regression test suites (`test_security_hardening.py`, `test_reliability_audit.py`, `test_acp_scheduler_audit.py`).
+
+### Fixed
+- Parsed Telegram JSON `description` on HTTP 4xx responses in `tg_kit/client.py`, restoring `edit_message_safe` `"message is not modified"` suppression and stale `pinned_status` cleanup.
+- Fixed fail-open guest quota checks, false `1.0 - after` billing on failed pre-turn quota fetches, and zeroed guest summaries in owner `/quota` when using separate Google accounts.
+- Fixed `SlotScheduler` self-eviction of a guest's warm worker, synchronized `guest_acp` control calls under `_guest_lock`/`_budget_lock`, made `AcpClient.close_session()` a no-op when stopped, incremented `process_epoch` in `stop()`, cleaned up subprocesses on `initialize`/`_read_loop` failure, and propagated `locale` to `AcpClient.new_session()`.
+- Offloaded local Whisper voice STT to background tasks so polling never stalls, fixed `/cancel` for queued guest turns, added OAuth subprocess TTL cleanup, resilient `_quota_watchdog`, instant `SIGTERM` polling cancellation, and clean graceful shutdown before `store.close()`.
+- Fixed RBAC invite/owner-rotation edge cases, callback & project-group validation, Markdown CRLF/overlapping formatting, HTML escaping in knock cards, and `en`/`ru` help command parity.
+
+## [1.0.0] - 2026-12-09
 
 ### Added
 - Embedded `agy_tg.tg_kit` Telegram Bot API client (zero private external dependencies).

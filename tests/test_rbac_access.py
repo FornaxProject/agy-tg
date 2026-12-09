@@ -48,8 +48,9 @@ class _FakeAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
-        _ = (cwd, extra_dirs, mode)
+        _ = (cwd, extra_dirs, mode, locale)
         self._seq += 1
         return AcpSessionInfo(
             f"sid-{self._seq}",

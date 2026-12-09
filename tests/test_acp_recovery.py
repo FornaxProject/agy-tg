@@ -157,8 +157,9 @@ class _AlwaysFailingAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
-        _ = (cwd, extra_dirs, model, effort, mode)
+        _ = (cwd, extra_dirs, model, effort, mode, locale)
         raise AcpError("ACP session/new error: <fatal> backend down")
 
     async def resume_session(

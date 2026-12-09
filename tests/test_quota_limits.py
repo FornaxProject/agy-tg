@@ -41,8 +41,9 @@ class _QuotaAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
-        _ = (cwd, extra_dirs, mode)
+        _ = (cwd, extra_dirs, mode, locale)
         return AcpSessionInfo("sid-q1", model or "gemini-4-carbon", effort or "low")
 
     async def prompt(

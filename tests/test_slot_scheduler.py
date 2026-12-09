@@ -54,8 +54,9 @@ class _TrackAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
-        _ = (cwd, extra_dirs, mode)
+        _ = (cwd, extra_dirs, mode, locale)
         self._running = True
         self._seq += 1
         sid = f"{self._prefix}-{self._seq}"
@@ -125,10 +126,10 @@ async def test_slot_scheduler_admin_priority_fifo_queue_and_lazy_shutdown(tmp_pa
     await g1_started.wait()
     assert admin_acp.live == {a2.session_id} and len(guest_acp.live) == 1
 
-    # Guest B queues behind Guest A (FIFO) -> receives queue position #2.
+    # Guest B queues behind Guest A (FIFO) -> receives queue position #1.
     t_b = asyncio.create_task(_run_guest(300, hold=False))
     await asyncio.sleep(0.02)
-    assert queued_positions == [2]
+    assert queued_positions == [1]
     g1_release.set()
     await asyncio.gather(t_a, t_b)
     assert order[0] == "start-200" and order[2] == "start-300"

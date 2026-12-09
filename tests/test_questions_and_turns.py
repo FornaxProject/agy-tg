@@ -39,7 +39,9 @@ class _ScriptedAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
+        _ = locale
         return AcpSessionInfo("sid-q", model or "gemini-4-neon", effort or "high")
 
     async def resume_session(

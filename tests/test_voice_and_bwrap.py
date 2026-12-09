@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import base64
+import asyncio
 from pathlib import Path
 from typing import Any, cast
 
@@ -58,7 +58,9 @@ class _FakeAcp:
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
+        _ = locale
         self.is_running = True
         self._seq += 1
         return AcpSessionInfo(
@@ -127,10 +129,10 @@ async def test_voice_transcriber_and_handle_message(
         user_id=100,
     )
 
-    async def _fake_dl(*_a: Any, **_kw: Any) -> str:
-        return base64.b64encode(b"OggS-fake").decode("ascii")
+    async def _fake_dl(*_a: Any, **_kw: Any) -> bytes:
+        return b"OggS-fake"
 
-    monkeypatch.setattr("agy_tg.voice.download_telegram_file_b64", _fake_dl)
+    monkeypatch.setattr("agy_tg.voice.download_telegram_file_bytes", _fake_dl)
     submitted: list[str] = []
 
     async def _fake_submit(
@@ -148,6 +150,8 @@ async def test_voice_transcriber_and_handle_message(
             }
         }
     )
+    if ctrl._bg_tasks:
+        await asyncio.gather(*list(ctrl._bg_tasks))
     assert submitted == ["Проверь статус пожалуйста"]
     assert vt.is_loaded
     assert vt.maybe_unload_idle(now=vt._last_used + 120.0) is True

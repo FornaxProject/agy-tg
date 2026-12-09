@@ -213,8 +213,9 @@ async def test_guest_ui_history_preservation_prompt_and_scoped_commands(tmp_path
             model: str | None = None,
             effort: str | None = None,
             mode: str = "project",
+            locale: str = "en",
         ) -> AcpSessionInfo:
-            _ = (cwd, extra_dirs, mode)
+            _ = (cwd, extra_dirs, mode, locale)
             return AcpSessionInfo("sid-g-hist", model or "m", effort or "low")
 
         async def close_session(self, session_id: str) -> None:

@@ -108,7 +108,9 @@ class _RecordingAcp(AcpClient):
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
+        _ = locale
         sid = f"sid-{len(self.sessions) + 1}"
         self.sessions.append({"sid": sid, "cwd": cwd, "extra_dirs": extra_dirs, "mode": mode})
         return AcpSessionInfo(sid, model or "gemini-4-neon", effort or "high")
