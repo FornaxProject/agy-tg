@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -23,6 +24,30 @@ from agy_tg.acp_types import (
 
 log = structlog.get_logger(__name__)
 PermissionHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+RestartHook = Callable[[str], Awaitable[None]]
+
+
+def _binary_identity(binary: str) -> tuple[int, int] | None:
+    """Return POSIX (st_dev, st_ino) for binary path, or None if unresolvable."""
+    resolved = binary if os.path.sep in binary else shutil.which(binary)
+    if not resolved:
+        home_bin = os.path.join(os.path.expanduser("~"), ".local", "bin", binary)
+        resolved = home_bin if os.path.isfile(home_bin) else None
+    if not resolved:
+        return None
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def is_stale_binary_error(exc: Exception) -> bool:
+    """Return True when ACP failed to spawn a worker because its binary was replaced/deleted."""
+    if not isinstance(exc, AcpError):
+        return False
+    msg = str(exc).lower()
+    return "no such file or directory" in msg and ("fork/exec" in msg or "starting worker" in msg)
 
 
 def default_deny_permission(params: dict[str, Any]) -> dict[str, Any]:
@@ -46,6 +71,7 @@ class AcpClient:
         *,
         command: tuple[str, ...] | None = None,
         permission_handler: PermissionHandler | None = None,
+        on_restart: RestartHook | None = None,
     ) -> None:
         self._agy_bin = agy_bin
         self._command = command or (
@@ -55,14 +81,17 @@ class AcpClient:
             "--process-per-session",
         )
         self._permission_handler = permission_handler
+        self._on_restart = on_restart
         self._extra_env: dict[str, str] = {}
         self._proc: asyncio.subprocess.Process | None = None
+        self._binary_identity: tuple[int, int] | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._listeners: dict[str, UpdateCallback] = {}
         self._next_id = 1
         self._start_lock = asyncio.Lock()
+        self._restart_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self.process_epoch = 0
         self.available_models: list[ModelChoice] = []
@@ -72,6 +101,34 @@ class AcpClient:
     def is_running(self) -> bool:
         """Return True when the underlying ACP subprocess is alive."""
         return self._proc is not None and self._proc.returncode is None
+
+    def is_binary_stale(self) -> bool:
+        """Return True when the running ACP subprocess points to a replaced or deleted binary."""
+        if not self.is_running:
+            return False
+        if self._binary_identity is not None:
+            current = _binary_identity(self._agy_bin)
+            if current is not None and current != self._binary_identity:
+                return True
+        if self._proc is not None:
+            try:
+                if os.readlink(f"/proc/{self._proc.pid}/exe").endswith(" (deleted)"):
+                    return True
+            except OSError:
+                pass
+        return False
+
+    async def restart(self, *, reason: str) -> None:
+        """Stop and re-spawn the ACP subprocess (e.g. after CLI self-update)."""
+        async with self._restart_lock:
+            log.warning("acp_restarting", reason=reason, prev_epoch=self.process_epoch)
+            await self.stop()
+            if self._on_restart is not None:
+                try:
+                    await self._on_restart(reason)
+                except Exception:
+                    log.warning("acp_on_restart_hook_failed", reason=reason)
+            await self.start()
 
     def set_extra_env(self, extra: dict[str, str]) -> None:
         """Set additional environment variables passed to the next ACP subprocess spawn."""
@@ -86,6 +143,7 @@ class AcpClient:
             home = os.path.expanduser("~")
             env["PATH"] = f"{home}/.local/bin:{home}/.local/share/mise/shims:" + env.get("PATH", "")
             env.update(self._extra_env)
+            self._binary_identity = _binary_identity(self._agy_bin)
             self._proc = await asyncio.create_subprocess_exec(
                 *self._command,
                 stdin=asyncio.subprocess.PIPE,
@@ -122,12 +180,24 @@ class AcpClient:
                 self._proc.kill()
                 await self._proc.wait()
         self._proc = None
+        self._binary_identity = None
 
     def register_listener(self, session_id: str, cb: UpdateCallback) -> None:
         self._listeners[session_id] = cb
 
     def unregister_listener(self, session_id: str) -> None:
         self._listeners.pop(session_id, None)
+
+    async def _request_with_stale_recovery(
+        self, method: str, params: dict[str, Any], *, timeout: float
+    ) -> dict[str, Any]:
+        try:
+            return await self._request(method, params, timeout=timeout)
+        except AcpError as exc:
+            if not (is_stale_binary_error(exc) or self.is_binary_stale()):
+                raise
+            await self.restart(reason="stale_binary")
+            return await self._request(method, params, timeout=timeout)
 
     async def new_session(
         self,
@@ -146,7 +216,9 @@ class AcpClient:
         }
         if extra_dirs:
             params["additionalDirectories"] = list(extra_dirs)
-        info = self._capture_info(await self._request("session/new", params, timeout=45.0))
+        info = self._capture_info(
+            await self._request_with_stale_recovery("session/new", params, timeout=45.0)
+        )
         if model and model != info.current_model:
             await self.set_model(info.session_id, model, effort=effort)
             info.current_model = model
@@ -162,7 +234,7 @@ class AcpClient:
         params: dict[str, Any] = {"sessionId": session_id, "cwd": cwd, "mcpServers": []}
         if extra_dirs:
             params["additionalDirectories"] = list(extra_dirs)
-        res = await self._request("session/resume", params, timeout=45.0)
+        res = await self._request_with_stale_recovery("session/resume", params, timeout=45.0)
         return self._capture_info({"sessionId": session_id, **res})
 
     async def close_session(self, session_id: str) -> None:
