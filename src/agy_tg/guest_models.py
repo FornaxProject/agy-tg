@@ -60,13 +60,11 @@ async def sync_guest_session_model(ctrl: BridgeController, target_uid: int) -> N
     if rec is None:
         return
     req_model, req_effort = resolve_model_effort_for_user(ctrl, rec, target_uid)
-    if (
-        ctrl.guest_pool is not None
-        and ctrl.guest_acp is not None
-        and ctrl.guest_pool.is_loaded(rec.session_id)
-    ):
+    if ctrl.guest_pool is not None and ctrl.guest_acp is not None:
         with contextlib.suppress(Exception):
-            await ctrl.guest_acp.set_model(rec.session_id, req_model, effort=req_effort)
+            await ctrl.scheduler.set_guest_model(
+                rec.session_id, req_model, effort=req_effort, owner_uid=target_uid
+            )
     ctrl.store.upsert(
         chat_id=rec.chat_id,
         thread_id=rec.thread_id,

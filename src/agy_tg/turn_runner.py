@@ -15,6 +15,7 @@ import structlog
 
 from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import PromptResult
+from agy_tg.auth import scrub_sensitive_text
 from agy_tg.config import Settings
 from agy_tg.i18n import t
 from agy_tg.oauth_flow import is_auth_error
@@ -162,6 +163,9 @@ async def run_agent_turn(
         reply_markup=stop_keyboard(stop_cb, locale=locale),
     )
 
+    status_task: asyncio.Task[None] | None = None
+    status_dirty = False
+
     async def _push_status() -> None:
         nonlocal last_edit
         if status_id is None:
@@ -189,6 +193,22 @@ async def run_agent_turn(
         except TelegramApiError as exc:
             log.debug("status_edit_skipped", error=str(exc))
 
+    async def _drain_status() -> None:
+        nonlocal status_dirty
+        while True:
+            status_dirty = False
+            await _push_status()
+            if not status_dirty:
+                return
+
+    def _schedule_status() -> None:
+        nonlocal status_task, status_dirty
+        if status_id is None:
+            return
+        status_dirty = True
+        if status_task is None or status_task.done():
+            status_task = asyncio.create_task(_drain_status())
+
     async def _on_update(_sid: str, upd: dict[str, Any]) -> None:
         nonlocal progress_note, focus_text, checklist_steps, captured_questions
         kind = str(upd.get("sessionUpdate", ""))
@@ -206,13 +226,13 @@ async def run_agent_turn(
                 current_chunks.clear()
             name = str(upd.get("name") or "")
             args = extract_tool_args(upd)
-            if name == "update_focus" or "focus" in args:
+            if name == "update_focus" or (not name and "focus" in args):
                 if val := str(args.get("focus") or "").strip():
                     focus_text = val
-            elif name == "update_steps" or "steps" in args:
+            elif name == "update_steps" or (not name and "steps" in args):
                 if parsed_steps := parse_steps_checklist(args):
                     checklist_steps = parsed_steps
-            elif name == "ask_question" or "questions" in args:
+            elif name == "ask_question" or (not name and "questions" in args):
                 if parsed_q := parse_questions_from_args(args):
                     captured_questions = parsed_q
             elif (
@@ -220,10 +240,11 @@ async def run_agent_turn(
                 and "ArtifactMetadata" in args
                 and (meta := parse_artifact_meta(args)) is not None
             ):
-                key = meta[0].resolve() if meta[0].exists() else meta[0]
+                key = meta[0].resolve(strict=False)
                 created_artifacts[key] = (meta[1], meta[2], meta[3])
         if (time.monotonic() - last_edit) >= settings.status_edit_interval_sec:
-            await _push_status()
+            _schedule_status()
+            await asyncio.sleep(0)
 
     tick = (
         ticker_interval_sec
@@ -255,7 +276,13 @@ async def run_agent_turn(
         final_text = tail_text or "".join(all_chunks).strip()
         if not final_text and is_guest:
             final_text = t("turn.sandbox_aborted_empty", locale=locale)
-        elif is_guest and not tail_text and final_text and not captured_questions:
+        elif (
+            is_guest
+            and not tail_text
+            and final_text
+            and not captured_questions
+            and not created_artifacts
+        ):
             final_text = f"{final_text}\n\n{t('turn.sandbox_aborted_tail', locale=locale)}"
         elif not final_text and res.stop_reason == "cancelled":
             final_text = t("turn.stopped", locale=locale)
@@ -313,13 +340,15 @@ async def run_agent_turn(
         log.exception("turn_failed", session_id=rec.session_id)
         if status_id is not None:
             await delete_message_safe(tg, chat_id, status_id)
-        await send_topic_message(
-            tg,
-            chat_id,
-            f"{t('turn.agent_error_title', locale=locale)}\n\n"
-            f"<code>{escape_html(str(exc)[:500])}</code>",
-            thread_id=thread_id,
-        )
+        if is_guest:
+            err_body = t("turn.guest_agent_error", locale=locale)
+        else:
+            safe_err = scrub_sensitive_text(str(exc))[:500]
+            err_body = (
+                f"{t('turn.agent_error_title', locale=locale)}\n\n"
+                f"<code>{escape_html(safe_err)}</code>"
+            )
+        await send_topic_message(tg, chat_id, err_body, thread_id=thread_id)
         if on_auth_error is not None and is_auth_error(exc):
             with contextlib.suppress(Exception):
                 await on_auth_error()
@@ -328,6 +357,10 @@ async def run_agent_turn(
             ticker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await ticker_task
+        if status_task is not None:
+            status_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await status_task
         acp.unregister_listener(rec.session_id)
         if on_turn_finished is not None:
             with contextlib.suppress(Exception):

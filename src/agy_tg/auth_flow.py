@@ -109,7 +109,9 @@ async def revoke_user_access(ctrl: BridgeController, target_uid: int) -> None:
                 await cancel_acp.cancel(sid)
         task.cancel()
     removed = ctrl.store.delete_active_for_user(target_uid)
-    pool = ctrl.guest_pool if ctrl.guest_pool is not None else ctrl.worker_pool
     for rec in removed:
         if not ctrl._is_session_bound_elsewhere(rec.session_id, (rec.chat_id, rec.thread_id)):
-            await pool.close(rec.session_id)
+            if ctrl.guest_pool is not None:
+                await ctrl.scheduler.close_guest_session(rec.session_id, owner_uid=target_uid)
+            else:
+                await ctrl.worker_pool.close(rec.session_id)

@@ -49,7 +49,11 @@ def render_access_menu(
 
 def render_knock_card(actor: ActorInfo, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
     """Build admin approval card sent when an unknown user requests access."""
-    uname = f"@{actor.username}" if actor.username else t("admin.no_username", locale=locale)
+    uname = (
+        f"@{escape_html(actor.username)}"
+        if actor.username
+        else t("admin.no_username", locale=locale)
+    )
     user_line = t(
         "admin.knock_user", locale=locale, name=escape_html(actor.display_name), username=uname
     )

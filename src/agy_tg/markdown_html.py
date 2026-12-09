@@ -7,10 +7,10 @@ import re
 from agy_tg.i18n import t
 from agy_tg.tg_kit.markup import chunk_text, escape_html
 
-_CODE_BLOCK_RE = re.compile(r"```(?:[a-zA-Z0-9_+-]+)?\n(.*?)```", re.DOTALL)
+_CODE_BLOCK_RE = re.compile(r"```(?:[a-zA-Z0-9_+-]+)?[ \t]*\r?\n(.*?)```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
-_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)")
+_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\s)([^*\n<>]+?)(?<!\s)\*(?!\*)")
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
 _IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 _FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)\s]+\)")

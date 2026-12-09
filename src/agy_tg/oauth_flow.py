@@ -180,6 +180,28 @@ class OAuthLoginManager:
                 return m.group(0)
         return None
 
+    async def cleanup_expired(self) -> int:
+        """Terminate and remove any expired or already exited pending OAuth subprocesses."""
+        now = self._clock()
+        expired_keys = [
+            key
+            for key, entry in list(self._pending.items())
+            if now >= entry.expires_at or entry.proc.returncode is not None
+        ]
+        for key in expired_keys:
+            entry = self._pending.pop(key, None)
+            if entry is not None:
+                await _terminate_proc(entry.proc)
+                log.info("oauth_login_expired_cleaned", profile=entry.profile)
+        return len(expired_keys)
+
+    async def close_all(self) -> None:
+        """Terminate all pending OAuth subprocesses during graceful shutdown."""
+        for key in list(self._pending.keys()):
+            entry = self._pending.pop(key, None)
+            if entry is not None:
+                await _terminate_proc(entry.proc)
+
     async def submit_code(
         self, chat_id: int, thread_id: int, raw_input: str, *, locale: str = "en"
     ) -> tuple[bool, str, str]:
@@ -202,6 +224,9 @@ class OAuthLoginManager:
         except TimeoutError:
             await _terminate_proc(entry.proc)
             return False, entry.profile, t("auth.oauth_timeout", locale=locale)
+        except OSError:
+            await _terminate_proc(entry.proc)
+            return False, entry.profile, t("auth.oauth_expired", locale=locale)
         ok = entry.proc.returncode == 0
         log.info("oauth_login_finished", profile=entry.profile, ok=ok)
         if ok:
@@ -234,6 +259,8 @@ class OAuthLoginManager:
                 stderr=asyncio.subprocess.PIPE,
             )
             await asyncio.wait_for(proc.wait(), timeout=10.0)
+            if proc.returncode != 0:
+                raise RuntimeError(f"Guest logout failed (rc={proc.returncode})")
             log.info("oauth_logout", profile="guest")
             return
         raise ValueError(f"Unknown OAuth profile: {profile}")

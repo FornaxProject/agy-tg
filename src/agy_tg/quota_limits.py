@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
 from agy_tg.i18n import t
 from agy_tg.quota import QuotaRow, bucket_ids_for_model
@@ -88,6 +88,19 @@ def _index_buckets(rows: list[QuotaRow]) -> dict[str, QuotaRow]:
     return {r.bucket_id: r for r in rows if r.bucket_id}
 
 
+def _window_still_active(reset_at: str, *, now: datetime | None = None) -> bool:
+    """Return True when a persisted quota window has not yet passed its reset timestamp."""
+    if not reset_at:
+        return True
+    try:
+        dt = datetime.fromisoformat(reset_at.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt > (now or datetime.now(UTC))
+
+
 def check_guest_quota(
     *,
     user: UserRecord,
@@ -97,6 +110,7 @@ def check_guest_quota(
     now: datetime | None = None,
     tz_name: str = "UTC",
     locale: str = "en",
+    fetch_failed: bool = False,
 ) -> QuotaCheckResult:
     """Verify user has not exhausted their 5h or weekly share of the model's quota group."""
     by_id = _index_buckets(rows)
@@ -109,6 +123,24 @@ def check_guest_quota(
     for bid, limit_pct, label in checks:
         row = by_id.get(bid)
         if row is None:
+            if limit_pct > 0.0:
+                usage = get_quota_usage(user_store, user.user_id, bid, current_reset_at="")
+                used_pct = usage.used_fraction * 100.0
+                if used_pct >= limit_pct and (
+                    fetch_failed or _window_still_active(usage.window_reset_at, now=now)
+                ):
+                    return QuotaCheckResult(
+                        allowed=False,
+                        reason_html=t(
+                            "quota.personal_exhausted",
+                            locale=locale,
+                            window=label,
+                            used=used_pct,
+                            limit=limit_pct,
+                            reset=escape_html(usage.window_reset_at or "—"),
+                        ),
+                        before_buckets=before,
+                    )
             continue
         before[bid] = row
         reset_str = escape_html(row.format_reset(now=now, tz_name=tz_name, locale=locale))
@@ -148,6 +180,7 @@ def record_guest_quota_delta(
     after_rows: list[QuotaRow],
     tokens: int,
     user_store: UserStore,
+    before_fetch_ok: bool = True,
 ) -> dict[str, float]:
     """Compute exact float64 quota delta (before - after) and attribute it to user_id."""
     after_by_id = _index_buckets(after_rows)
@@ -158,12 +191,10 @@ def record_guest_quota_delta(
         if after is None:
             continue
         before = before_buckets.get(bid)
-        if before is None or (before.reset_iso and before.reset_iso != after.reset_iso):
-            baseline = (
-                1.0
-                if before is None or not before.reset_iso.startswith("1970-")
-                else before.fraction
-            )
+        if before is None:
+            delta = 0.0 if not before_fetch_ok else max(0.0, 1.0 - after.fraction)
+        elif before.reset_iso and before.reset_iso != after.reset_iso:
+            baseline = 1.0 if not before.reset_iso.startswith("1970-") else before.fraction
             delta = max(0.0, baseline - after.fraction)
         else:
             delta = max(0.0, before.fraction - after.fraction)

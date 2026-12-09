@@ -20,6 +20,7 @@ async def logout_oauth_profile(ctrl: BridgeController, profile: str) -> None:
         ctrl.worker_pool.loaded_sessions.clear()
     elif profile == "guest" and ctrl.guest_acp is not None:
         await ctrl.guest_acp.stop()
+        ctrl.scheduler.reset_active_guest()
         if ctrl.guest_pool is not None:
             ctrl.guest_pool.loaded_sessions.clear()
 
@@ -51,6 +52,7 @@ async def handle_oauth_reply(
             ctrl.worker_pool.sync_epoch()
         elif profile == "guest" and ctrl.guest_acp is not None:
             await ctrl.guest_acp.stop()
+            ctrl.scheduler.reset_active_guest()
             if ctrl.guest_pool is not None:
                 ctrl.guest_pool.loaded_sessions.clear()
         lbl = "Admin" if profile == "admin" else "Guest"

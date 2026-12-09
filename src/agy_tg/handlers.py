@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+
+import structlog
 
 from agy_tg import auth_flow, guest_models, oauth_handlers, screen_builders, session_service
 from agy_tg.acp_client import AcpClient
@@ -36,6 +39,7 @@ from agy_tg.user_store import UserStore
 from agy_tg.voice import VoiceTranscriber, extract_voice_payload, transcribe_telegram_voice
 from agy_tg.worker_pool import WorkerPool
 
+log = structlog.get_logger(__name__)
 Screen = tuple[str, dict[str, Any]]
 
 
@@ -80,6 +84,7 @@ class BridgeController:
         self._active_turns: dict[tuple[int, int], asyncio.Task[None]] = {}
         self._active_turn_sessions: dict[tuple[int, int], str] = {}
         self._bg_tasks: set[asyncio.Task[None]] = set()
+        self._active_voice: set[tuple[int, int]] = set()
         self.worker_pool = WorkerPool(acp, max_live_workers=settings.max_live_workers)
         self.guest_pool = (
             WorkerPool(guest_acp, max_live_workers=1) if guest_acp is not None else None
@@ -159,13 +164,41 @@ class BridgeController:
     def register_active_turn_task(self, key: tuple[int, int], task: asyncio.Task[None]) -> None:
         self._active_turns[key] = task
 
-        def _cleanup(_done: asyncio.Task[None]) -> None:
+        def _cleanup(done: asyncio.Task[None]) -> None:
+            if not done.cancelled() and (exc := done.exception()) is not None:
+                log.warning("active_turn_unhandled_error", error=type(exc).__name__)
             if self._active_turns.get(key) is task:
                 self._active_turns.pop(key, None)
                 self._active_turn_sessions.pop(key, None)
             self.scheduler.notify_turn_finished()
 
         task.add_done_callback(_cleanup)
+
+    def spawn_bg_task(self, coro: Any) -> asyncio.Task[None]:
+        """Track a background coroutine and consume any unhandled exception."""
+        task: asyncio.Task[None] = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+
+        def _done(t_done: asyncio.Task[None]) -> None:
+            self._bg_tasks.discard(t_done)
+            if not t_done.cancelled() and (exc := t_done.exception()) is not None:
+                log.warning("bg_task_unhandled_error", error=type(exc).__name__)
+
+        task.add_done_callback(_done)
+        return task
+
+    async def shutdown(self) -> None:
+        """Cancel and await all active turns, background tasks, and pending OAuth logins."""
+        pending: list[asyncio.Task[None]] = [
+            t_item
+            for t_item in (*self._active_turns.values(), *self._bg_tasks)
+            if not t_item.done()
+        ]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        await self.oauth.close_all()
 
     @property
     def loaded_sessions(self) -> OrderedDict[str, float]:
@@ -202,6 +235,7 @@ class BridgeController:
                 active_ids=active, idle_ttl_sec=self.cfg.worker_idle_ttl_sec
             )
         await self.scheduler.maybe_shutdown_idle_guest(active_ids=active)
+        await self.oauth.cleanup_expired()
         self.voice.maybe_unload_idle()
         return evicted
 
@@ -322,11 +356,38 @@ class BridgeController:
             raw_d if isinstance(raw_d := msg.get("document"), dict) else None
         )
         if extract_voice_payload(msg) is not None:
-            transcript = await transcribe_telegram_voice(self, msg, chat_id, thread_id, user_id=uid)
-            if transcript:
-                text = f"{text}\n\n{transcript}" if text else transcript
-            elif not text and not photos and doc is None:
+            vkey = (chat_id, thread_id)
+            if vkey in self._active_voice:
                 return
+            self._active_voice.add(vkey)
+
+            async def _run_voice() -> None:
+                try:
+                    transcript = await transcribe_telegram_voice(
+                        self, msg, chat_id, thread_id, user_id=uid
+                    )
+                    combined = (
+                        f"{text}\n\n{transcript}" if (text and transcript) else (transcript or text)
+                    )
+                    if not combined and not photos and doc is None:
+                        return
+                    await self._dispatch_message_content(actor, combined, photos, doc)
+                finally:
+                    self._active_voice.discard(vkey)
+
+            self.spawn_bg_task(_run_voice())
+            return
+        await self._dispatch_message_content(actor, text, photos, doc)
+
+    async def _dispatch_message_content(
+        self,
+        actor: ActorInfo,
+        text: str,
+        photos: list[Any],
+        doc: dict[str, Any] | None,
+    ) -> None:
+        chat_id, thread_id, uid = actor.chat_id, actor.thread_id, actor.user_id
+        is_owner = self.auth.is_owner(uid)
         if (
             not photos
             and doc is None
@@ -424,15 +485,25 @@ class BridgeController:
     async def cancel_turn(
         self, chat_id: int, thread_id: int, *, user_id: int | None = None
     ) -> None:
+        key = (chat_id, thread_id)
         rec = self.store.get(chat_id, thread_id)
         loc = self.locale_for(user_id if user_id is not None else (rec.user_id if rec else None))
-        if rec is None or not self.is_turn_active(chat_id, thread_id):
+        task = self._active_turns.get(key)
+        if task is None or task.done():
             await send_topic_message(
                 self.tg, chat_id, t("common.no_active_turn", locale=loc), thread_id=thread_id
             )
             return
-        target = self.guest_acp if self.guest_acp and self.is_guest_user(rec.user_id) else self.acp
-        await target.cancel(rec.session_id)
+        active_sid = self._active_turn_sessions.get(key)
+        if active_sid is not None:
+            is_guest = (
+                self.is_guest_user(rec.user_id) if rec is not None else self.is_guest_user(user_id)
+            )
+            target = self.guest_acp if self.guest_acp and is_guest else self.acp
+            with contextlib.suppress(Exception):
+                await target.cancel(active_sid)
+        else:
+            task.cancel()
         await send_topic_message(
             self.tg, chat_id, t("common.stopping_turn", locale=loc), thread_id=thread_id
         )

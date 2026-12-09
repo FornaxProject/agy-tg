@@ -10,6 +10,7 @@ import structlog
 from agy_tg.admin_callbacks import handle_admin_callback
 from agy_tg.admin_ui import CB_ADMIN
 from agy_tg.artifacts import CB_ART, handle_artifact_callback
+from agy_tg.auth import scrub_sensitive_text
 from agy_tg.blank_callbacks import (
     handle_blank_callback,
     handle_unassigned_callback,
@@ -303,7 +304,7 @@ async def dispatch_callback(
                 )
                 return
             projects = ctrl.project_index or ctrl.refresh_projects()
-            idx = int(parts[0])
+            idx = int(parts[0]) if parts[0].isdigit() else -1
             if 0 <= idx < len(projects):
                 rel = projects[idx]
                 await ctrl.tg.answer_callback_query(
@@ -328,9 +329,10 @@ async def dispatch_callback(
                     cb_id, text=t("callbacks.model_admin_only", locale=loc), show_alert=True
                 )
                 return
-            idx = int(parts[0])
-            if 0 <= idx < len(ctrl.acp.available_models):
-                choice = ctrl.acp.available_models[idx]
+            idx = int(parts[0]) if parts[0].isdigit() else -1
+            models = await ctrl.get_available_models()
+            if 0 <= idx < len(models):
+                choice = models[idx]
                 rec = await ctrl.ensure_session(chat_id, thread_id, user_id=uid)
                 await ctrl.acp.set_model(rec.session_id, choice.id, effort=rec.effort)
                 ctrl.store.upsert(
@@ -364,6 +366,11 @@ async def dispatch_callback(
                 )
                 return
             effort = parts[0]
+            if effort not in ctrl.acp.available_efforts:
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("admin.toast_invalid_request", locale=loc)
+                )
+                return
             rec = await ctrl.ensure_session(chat_id, thread_id, user_id=uid)
             await ctrl.acp.set_effort(rec.session_id, rec.model, effort)
             ctrl.store.upsert(
@@ -406,7 +413,18 @@ async def dispatch_callback(
             return
 
         if parts := CB_STOP.decode(data):
-            stop_chat, stop_tid = int(parts[0]), int(parts[1])
+            if len(parts) < 2:
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("admin.toast_invalid_request", locale=loc)
+                )
+                return
+            try:
+                stop_chat, stop_tid = int(parts[0]), int(parts[1])
+            except ValueError:
+                await ctrl.tg.answer_callback_query(
+                    cb_id, text=t("admin.toast_invalid_request", locale=loc)
+                )
+                return
             if not is_owner and (stop_chat != uid or stop_tid != 0):
                 await ctrl.tg.answer_callback_query(
                     cb_id, text=t("callbacks.no_access", locale=loc), show_alert=True
@@ -419,7 +437,10 @@ async def dispatch_callback(
         await ctrl.tg.answer_callback_query(cb_id)
     except Exception as exc:
         log.exception("callback_dispatch_failed", data=data)
-        err_text = str(exc)[:300] or exc.__class__.__name__
+        if is_owner:
+            err_text = scrub_sensitive_text(str(exc))[:300] or exc.__class__.__name__
+        else:
+            err_text = t("common.guest_internal_error", locale=loc)
         alerted = False
         with contextlib.suppress(TelegramApiError):
             await ctrl.tg.answer_callback_query(

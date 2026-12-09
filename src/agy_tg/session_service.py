@@ -172,11 +172,11 @@ async def close_current_session(ctrl: BridgeController, chat_id: int, thread_id:
     if rec is None:
         return False
     pinned_id = ctrl.store.get_pinned_msg_id(chat_id, thread_id)
-    pool = (
-        ctrl.guest_pool if ctrl.guest_pool and ctrl.is_guest_user(rec.user_id) else ctrl.worker_pool
-    )
     if not ctrl._is_session_bound_elsewhere(rec.session_id, (chat_id, thread_id)):
-        await pool.close(rec.session_id)
+        if ctrl.guest_pool and ctrl.is_guest_user(rec.user_id):
+            await ctrl.scheduler.close_guest_session(rec.session_id, owner_uid=rec.user_id)
+        else:
+            await ctrl.worker_pool.close(rec.session_id)
     ctrl.store.delete(chat_id, thread_id, drop_history=False)
     await refresh_pinned_status(ctrl, chat_id, thread_id, msg_id=pinned_id)
     return True
@@ -201,7 +201,10 @@ async def resume_existing_session(
     loc = ctrl.locale_for(user_id)
     if ctrl.is_guest_user(user_id) and user_id is not None:
         async with ctrl.scheduler.guest_turn_slot(
-            user_id, active_ids_fn=ctrl.active_session_ids, locale=loc
+            user_id,
+            active_ids_fn=ctrl.active_session_ids,
+            target_session_id=target.session_id,
+            locale=loc,
         ) as gpool:
             await gpool.acquire_resume(
                 session_id=target.session_id,
@@ -212,16 +215,29 @@ async def resume_existing_session(
                 preferred_bound_elsewhere=bound_elsewhere,
                 locale=loc,
             )
-    else:
-        await ctrl.scheduler.acquire_admin_resume(
-            session_id=target.session_id,
-            cwd=target.cwd,
-            extra_dirs=target.extra_dirs,
-            active_ids=ctrl.active_session_ids(),
-            preferred_evict=prev_sid,
-            preferred_bound_elsewhere=bound_elsewhere,
-            locale=loc,
-        )
+            rec = ctrl.store.upsert(
+                chat_id=chat_id,
+                thread_id=thread_id,
+                session_id=target.session_id,
+                cwd=target.cwd,
+                extra_dirs=(),
+                model=target.model,
+                effort=target.effort,
+                title=target.title,
+                mode=target.mode,
+                user_id=target.user_id or user_id,
+            )
+            return await enforce_guest_model(ctrl, rec, user_id)
+
+    await ctrl.scheduler.acquire_admin_resume(
+        session_id=target.session_id,
+        cwd=target.cwd,
+        extra_dirs=target.extra_dirs,
+        active_ids=ctrl.active_session_ids(),
+        preferred_evict=prev_sid,
+        preferred_bound_elsewhere=bound_elsewhere,
+        locale=loc,
+    )
     rec = ctrl.store.upsert(
         chat_id=chat_id,
         thread_id=thread_id,
@@ -234,7 +250,8 @@ async def resume_existing_session(
         mode=target.mode,
         user_id=target.user_id or (user_id if user_id is not None else (ctrl.auth.owner_id or 0)),
     )
-    return await enforce_guest_model(ctrl, rec, user_id)
+    await refresh_pinned_status(ctrl, chat_id, thread_id)
+    return rec
 
 
 async def ensure_session(

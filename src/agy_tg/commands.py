@@ -40,8 +40,6 @@ def help_html(*, is_guest: bool = False, locale: str = "en") -> str:
 
 
 OWNER_COMMANDS: tuple[dict[str, str], ...] = tuple(owner_commands("en"))
-GUEST_HELP_HTML: str = help_html(is_guest=True, locale="en")
-HELP_HTML: str = help_html(is_guest=False, locale="en")
 
 
 def discover_projects(projects_root: Path) -> list[str]:

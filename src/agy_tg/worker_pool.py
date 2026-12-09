@@ -138,7 +138,12 @@ class WorkerPool:
             )
             try:
                 info = await self._acp.new_session(
-                    cwd=cwd, extra_dirs=extra_dirs, model=model, effort=effort, mode=mode
+                    cwd=cwd,
+                    extra_dirs=extra_dirs,
+                    model=model,
+                    effort=effort,
+                    mode=mode,
+                    locale=locale,
                 )
             except AcpError as exc:
                 if not is_worker_limit_error(exc) or not await self._evict_oldest_idle_unlocked(
@@ -146,7 +151,12 @@ class WorkerPool:
                 ):
                     raise
                 info = await self._acp.new_session(
-                    cwd=cwd, extra_dirs=extra_dirs, model=model, effort=effort, mode=mode
+                    cwd=cwd,
+                    extra_dirs=extra_dirs,
+                    model=model,
+                    effort=effort,
+                    mode=mode,
+                    locale=locale,
                 )
             self.sync_epoch()
             self.touch(info.session_id)

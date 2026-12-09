@@ -70,7 +70,7 @@ async def dispatch_draft_input(
     slug, desc = parse_name_and_description(text)
     if slug is not None:
         target = ctrl.cfg.projects_root / draft.group / slug
-        if target.exists() and any(target.iterdir()):
+        if target.exists() and (not target.is_dir() or any(target.iterdir())):
             dir_body = t(
                 "blank.dir_exists_body",
                 locale=loc,

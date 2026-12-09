@@ -19,9 +19,16 @@ _MAX_RETRY_AFTER_SECONDS = 60
 class TelegramApiError(RuntimeError):
     """Raised when Telegram Bot API returns an error or transport failure."""
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        description: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.description = description
 
 
 def _extract_retry_after(resp: httpx.Response) -> int | None:
@@ -74,6 +81,11 @@ class TelegramClient:
         self._owns_client = http_client is None
         if http_client is not None:
             self._client = http_client
+        elif proxy and local_address:
+            self._client = httpx.AsyncClient(
+                timeout=timeout_seconds,
+                transport=httpx.AsyncHTTPTransport(proxy=proxy, local_address=local_address),
+            )
         elif proxy:
             self._client = httpx.AsyncClient(timeout=timeout_seconds, proxy=proxy)
         elif local_address:
@@ -134,9 +146,24 @@ class TelegramClient:
         if resp is None:
             raise TelegramApiError(f"Telegram empty response on {method}")
         if resp.status_code != 200:
-            log.warning("telegram_bad_status", method=method, status=resp.status_code)
+            desc: str | None = None
+            try:
+                err_data = resp.json()
+                if isinstance(err_data, dict) and isinstance(err_data.get("description"), str):
+                    desc = err_data["description"]
+            except ValueError:
+                pass
+            log.warning(
+                "telegram_bad_status",
+                method=method,
+                status=resp.status_code,
+                description=desc,
+            )
+            detail = f": {desc}" if desc else ""
             raise TelegramApiError(
-                f"Telegram HTTP {resp.status_code} on {method}", status_code=resp.status_code
+                f"Telegram HTTP {resp.status_code} on {method}{detail}",
+                status_code=resp.status_code,
+                description=desc,
             )
 
         try:
@@ -145,9 +172,13 @@ class TelegramClient:
             raise TelegramApiError(f"Telegram invalid JSON on {method}") from None
 
         if not isinstance(data, dict) or not data.get("ok"):
-            desc = str(data.get("description", "unknown")) if isinstance(data, dict) else "invalid"
-            log.warning("telegram_api_error", method=method, description=desc)
-            raise TelegramApiError(f"Telegram API error on {method}: {desc}")
+            desc_ok = (
+                str(data.get("description", "unknown")) if isinstance(data, dict) else "invalid"
+            )
+            log.warning("telegram_api_error", method=method, description=desc_ok)
+            raise TelegramApiError(
+                f"Telegram API error on {method}: {desc_ok}", description=desc_ok
+            )
         return data.get("result")
 
     async def call_method(self, method: str, payload: dict[str, Any] | None = None) -> Any:

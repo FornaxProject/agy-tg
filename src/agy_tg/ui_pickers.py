@@ -27,14 +27,30 @@ PROJECTS_PER_PAGE = 8
 SESSIONS_PER_PAGE = 6
 
 
+def _group_cb_token(group: str, present_groups: list[str]) -> str:
+    """Return a Telegram-safe callback token for a project group name."""
+    if group == "all":
+        return "all"
+    if ":" not in group and not group.startswith("#") and len(group.encode("utf-8")) <= 40:
+        return group
+    if group in present_groups:
+        return f"#{present_groups.index(group)}"
+    return "all"
+
+
 def render_projects_screen(
     projects: list[str], *, group: str = "all", page: int = 0, locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build paginated project picker with group filter tabs."""
+    present_groups = sorted({p.split("/", 1)[0] for p in projects if "/" in p})
+    resolved_group = group
+    if group.startswith("#") and group[1:].isdigit():
+        g_idx = int(group[1:])
+        resolved_group = present_groups[g_idx] if 0 <= g_idx < len(present_groups) else "all"
     indexed = [
         (idx, rel)
         for idx, rel in enumerate(projects)
-        if group == "all" or rel.startswith(f"{group}/")
+        if resolved_group == "all" or rel.startswith(f"{resolved_group}/")
     ]
     total = len(indexed)
     pages = max(1, (total + PROJECTS_PER_PAGE - 1) // PROJECTS_PER_PAGE)
@@ -44,8 +60,8 @@ def render_projects_screen(
 
     group_lbl = (
         t("pickers.all_groups", locale=locale)
-        if group == "all"
-        else t("pickers.group_named", locale=locale, group=group)
+        if resolved_group == "all"
+        else t("pickers.group_named", locale=locale, group=resolved_group)
     )
     section_line = t(
         "pickers.projects_section", locale=locale, group=escape_html(group_lbl), total=total
@@ -61,10 +77,12 @@ def render_projects_screen(
         styled_btn(t("menu.just_chat", locale=locale), CB_NAV.encode("chat")),
         styled_btn(t("menu.blank_project", locale=locale), CB_NAV.encode("blank"), style="primary"),
     )
-    present_groups = sorted({p.split("/", 1)[0] for p in projects if "/" in p})
     tabs = [("all", t("pickers.all_tab", locale=locale)), *((g, g) for g in present_groups)]
     tab_btns = [
-        styled_btn(f"{'✅ ' if g == group else ''}{lbl}", CB_NAV.encode("proj", g, 0))
+        styled_btn(
+            f"{'✅ ' if g == resolved_group else ''}{lbl}",
+            CB_NAV.encode("proj", _group_cb_token(g, present_groups), 0),
+        )
         for g, lbl in tabs
     ]
     for i in range(0, len(tab_btns), 3):
@@ -72,7 +90,7 @@ def render_projects_screen(
 
     row: list[dict[str, str]] = []
     for global_idx, rel in window:
-        caption = rel.split("/", 1)[1] if group != "all" and "/" in rel else rel
+        caption = rel.split("/", 1)[1] if resolved_group != "all" and "/" in rel else rel
         row.append(styled_btn(caption, CB_PROJECT.encode(global_idx), limit=GRID_BTN_LIMIT))
         if len(row) == 2:
             kb.row(*row)
@@ -81,12 +99,13 @@ def render_projects_screen(
         kb.row(*row)
 
     if pages > 1:
+        g_tok = _group_cb_token(resolved_group, present_groups)
         nav: list[dict[str, str]] = []
         if safe_page > 0:
-            nav.append(styled_btn("◀️", CB_NAV.encode("proj", group, safe_page - 1)))
-        nav.append(styled_btn(f"{safe_page + 1}/{pages}", CB_NAV.encode("proj", group, safe_page)))
+            nav.append(styled_btn("◀️", CB_NAV.encode("proj", g_tok, safe_page - 1)))
+        nav.append(styled_btn(f"{safe_page + 1}/{pages}", CB_NAV.encode("proj", g_tok, safe_page)))
         if safe_page + 1 < pages:
-            nav.append(styled_btn("▶️", CB_NAV.encode("proj", group, safe_page + 1)))
+            nav.append(styled_btn("▶️", CB_NAV.encode("proj", g_tok, safe_page + 1)))
         kb.row(*nav)
 
     kb.row(*back_row(locale=locale))

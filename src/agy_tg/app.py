@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import signal
 import sys
 from pathlib import Path
@@ -20,7 +21,7 @@ from agy_tg.quota import QuotaRow, fetch_quota, fetch_quota_cmd, format_quota_ht
 from agy_tg.render import send_topic_message
 from agy_tg.store import SessionStore
 from agy_tg.tg_kit.access import AccessPolicy
-from agy_tg.tg_kit.client import TelegramClient
+from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.logging import redact_bot_tokens
 from agy_tg.tg_kit.polling import PollingConfig, run_polling
 from agy_tg.tg_kit.profile import apply_bot_profile, load_bot_profile
@@ -38,9 +39,9 @@ def _configure_logging() -> None:
         processors=[
             structlog.processors.TimeStamper(fmt="iso"),
             structlog.processors.add_log_level,
+            structlog.processors.format_exc_info,
             redact_bot_tokens,
             redact_sensitive_tokens,
-            structlog.processors.format_exc_info,
             structlog.processors.JSONRenderer(),
         ]
     )
@@ -93,22 +94,29 @@ async def _quota_watchdog(
         except Exception:
             log.warning("quota_watchdog_fetch_failed")
             continue
+        active_keys = {(r.group, r.window, r.reset_iso) for r in rows}
+        if len(alerted) > 200:
+            alerted.intersection_update(active_keys)
         low = [r for r in rows if r.remaining_pct <= cfg.quota_warn_pct]
         fresh = [r for r in low if (r.group, r.window, r.reset_iso) not in alerted]
         if fresh:
-            for r in fresh:
-                alerted.add((r.group, r.window, r.reset_iso))
             owner_rec = auth.user_store.get_user(owner_id)
             owner_loc = normalize_locale(
                 owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
                 default=cfg.locale,
             )
-            await send_topic_message(
-                tg,
-                owner_id,
-                f"{t('quota.low_alert_title', locale=owner_loc)}\n\n"
-                + format_quota_html(rows, tz_name=cfg.timezone, locale=owner_loc),
-            )
+            try:
+                await send_topic_message(
+                    tg,
+                    owner_id,
+                    f"{t('quota.low_alert_title', locale=owner_loc)}\n\n"
+                    + format_quota_html(rows, tz_name=cfg.timezone, locale=owner_loc),
+                )
+            except TelegramApiError as exc:
+                log.warning("quota_watchdog_alert_failed", error=str(exc))
+            else:
+                for r in fresh:
+                    alerted.add((r.group, r.window, r.reset_iso))
 
 
 async def _worker_gc_loop(
@@ -162,7 +170,7 @@ async def run() -> None:
     if cfg.guest_enabled:
 
         def _lookup_owner(session_id: str) -> int | None:
-            rec = store.get_by_session_id(session_id)
+            rec = store.get_by_session_id(session_id, exact_only=True)
             return rec.user_id if rec is not None else None
 
         def _is_shell_allowed(uid: int) -> bool:
@@ -178,9 +186,10 @@ async def run() -> None:
             shell_allowed_lookup=_is_shell_allowed,
         )
         guest_acp = AcpClient(
-            cfg.agy_bin,
+            cfg.guest_agy_bin,
             command=("sudo", "-n", "/usr/local/libexec/agy-guest-ctl", "acp"),
             permission_handler=guard.handle,
+            on_restart=_sync_guest_bin_on_update,
         )
 
         async def _fetch_guest_quota() -> list[QuotaRow]:
@@ -237,8 +246,13 @@ async def run() -> None:
             )
         finally:
             watchdog.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watchdog
             if gc_task is not None:
                 gc_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await gc_task
+            await controller.shutdown()
             if guest_acp is not None:
                 await guest_acp.stop()
             await acp.stop()

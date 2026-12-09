@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -54,11 +55,32 @@ async def run_polling(
 
     while stop_event is None or not stop_event.is_set():
         try:
-            updates = await client.get_updates(
-                offset=offset,
-                poll_seconds=cfg.poll_seconds,
-                allowed_updates=allowed,
-            )
+            if stop_event is None:
+                updates = await client.get_updates(
+                    offset=offset,
+                    poll_seconds=cfg.poll_seconds,
+                    allowed_updates=allowed,
+                )
+            else:
+                poll_task = asyncio.create_task(
+                    client.get_updates(
+                        offset=offset,
+                        poll_seconds=cfg.poll_seconds,
+                        allowed_updates=allowed,
+                    )
+                )
+                stop_task = asyncio.create_task(stop_event.wait())
+                done, pending = await asyncio.wait(
+                    {poll_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                for p_task in pending:
+                    p_task.cancel()
+                for p_task in pending:
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await p_task
+                if stop_task in done and poll_task not in done:
+                    break
+                updates = poll_task.result()
             backoff = cfg.initial_backoff_seconds
         except TelegramApiError as exc:
             log.warning("telegram_poll_error", error=str(exc), backoff_seconds=backoff)

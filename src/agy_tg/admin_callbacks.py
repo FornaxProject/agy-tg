@@ -22,6 +22,7 @@ from agy_tg.quota_limits import format_user_quota_summary
 from agy_tg.render import send_topic_message
 from agy_tg.tg_kit.client import TelegramApiError
 from agy_tg.tg_kit.markup import escape_html
+from agy_tg.ui_menus import guest_reply_keyboard
 
 if TYPE_CHECKING:
     from agy_tg.handlers import BridgeController
@@ -179,7 +180,10 @@ async def handle_admin_callback(
             guest_loc = ctrl.locale_for(target_uid)
             with contextlib.suppress(TelegramApiError):
                 await send_topic_message(
-                    ctrl.tg, target_uid, t("admin.guest_approved_dm", locale=guest_loc)
+                    ctrl.tg,
+                    target_uid,
+                    t("admin.guest_approved_dm", locale=guest_loc),
+                    reply_markup=guest_reply_keyboard(guest_loc),
                 )
         await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
         await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_access_granted", locale=loc))
@@ -233,6 +237,11 @@ async def handle_admin_callback(
 
     if action == "es" and len(parts) > 2:
         effort = parts[2]
+        if effort not in ctrl.acp.available_efforts:
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_invalid_request", locale=loc)
+            )
+            return
         cur_m, _ = ctrl.auth.effective_model_and_effort(target)
         ctrl.user_store.set_user_model(target_uid, cur_m, effort)
         await ctrl.sync_guest_session_model(target_uid)
@@ -251,6 +260,11 @@ async def handle_admin_callback(
 
     if action == "ls" and len(parts) > 3 and parts[3].isdigit():
         win, pct = parts[2], float(int(parts[3]))
+        if win not in ("5h", "7d"):
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_invalid_request", locale=loc)
+            )
+            return
         lim5 = pct if win == "5h" else target.limit_5h_pct
         limw = pct if win == "7d" else target.limit_weekly_pct
         ctrl.user_store.set_user_limits(target_uid, limit_5h_pct=lim5, limit_weekly_pct=limw)

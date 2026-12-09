@@ -11,8 +11,6 @@ from zoneinfo import ZoneInfo
 from agy_tg.i18n import t
 from agy_tg.tg_kit.markup import escape_html
 
-MSK = ZoneInfo("Europe/Moscow")
-
 
 def resolve_timezone(tz_name: str | None) -> ZoneInfo:
     """Resolve an IANA timezone name, falling back safely to UTC."""

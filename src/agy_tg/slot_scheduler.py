@@ -38,15 +38,48 @@ class SlotScheduler:
         self._guest_idle_shutdown_sec = max(0, guest_idle_shutdown_sec)
         self._max_guest_queue = max(1, max_guest_queue)
         self._clock = clock
+        self._budget_lock = asyncio.Lock()
         self._guest_lock = asyncio.Lock()
         self._guest_queue: list[int] = []
         self._slot_freed = asyncio.Event()
         self._last_guest_ts: float = 0.0
         self._active_guest_uid: int | None = None
+        self._running_guest_uid: int | None = None
 
     @property
     def guest_enabled(self) -> bool:
         return self.guest_acp is not None and self.guest_pool is not None
+
+    def reset_active_guest(self) -> None:
+        """Clear cached guest bwrap namespace owner (e.g. after manual guest_acp stop)."""
+        self._active_guest_uid = None
+
+    async def close_guest_session(self, session_id: str, *, owner_uid: int | None = None) -> None:
+        """Close a guest session under _guest_lock without racing another guest's namespace."""
+        if not self.guest_enabled or self.guest_pool is None:
+            return
+        async with self._guest_lock:
+            if owner_uid is not None and self._active_guest_uid not in (None, owner_uid):
+                self.guest_pool.loaded_sessions.pop(session_id, None)
+                return
+            await self.guest_pool.close(session_id)
+
+    async def set_guest_model(
+        self,
+        session_id: str,
+        model: str,
+        *,
+        effort: str | None = None,
+        owner_uid: int | None = None,
+    ) -> None:
+        """Update model/effort on a loaded guest session under _guest_lock."""
+        if not self.guest_enabled or self.guest_acp is None or self.guest_pool is None:
+            return
+        async with self._guest_lock:
+            if owner_uid is not None and self._active_guest_uid not in (None, owner_uid):
+                return
+            if self.guest_pool.is_loaded(session_id):
+                await self.guest_acp.set_model(session_id, model, effort=effort)
 
     def notify_turn_finished(self) -> None:
         """Wake any queued guest waiting on a busy admin slot."""
@@ -69,19 +102,22 @@ class SlotScheduler:
         preferred_evict: str | None,
         preferred_bound_elsewhere: bool,
     ) -> int:
-        will_self_evict = (
-            preferred_evict is not None
-            and not preferred_bound_elsewhere
-            and preferred_evict in self.admin_pool.loaded_sessions
-            and preferred_evict not in active_ids
-        )
-        effective_admin = self._live_admin_count() - (1 if will_self_evict else 0)
-        if (
-            self.guest_pool is not None
-            and effective_admin + self._live_guest_count() >= self._max_total
-        ):
-            await self.guest_pool.evict_oldest_idle(active_ids=active_ids, reason="admin_priority")
-        return max(1, self._max_total - self._live_guest_count())
+        async with self._budget_lock:
+            will_self_evict = (
+                preferred_evict is not None
+                and not preferred_bound_elsewhere
+                and preferred_evict in self.admin_pool.loaded_sessions
+                and preferred_evict not in active_ids
+            )
+            effective_admin = self._live_admin_count() - (1 if will_self_evict else 0)
+            if (
+                self.guest_pool is not None
+                and effective_admin + self._live_guest_count() >= self._max_total
+            ):
+                await self.guest_pool.evict_oldest_idle(
+                    active_ids=active_ids, reason="admin_priority"
+                )
+            return max(1, self._max_total - self._live_guest_count())
 
     async def acquire_admin_new(
         self,
@@ -158,12 +194,13 @@ class SlotScheduler:
         *,
         active_ids_fn: Callable[[], set[str]],
         on_queued: Callable[[int], Awaitable[None]] | None = None,
+        target_session_id: str | None = None,
         locale: str = "en",
     ) -> AsyncIterator[WorkerPool]:
         """Serialize guest turns via FIFO queue and claim the shared guest worker slot."""
         if not self.guest_enabled or self.guest_pool is None:
             raise RuntimeError(t("guest.disabled_err", locale=locale))
-        if user_id in self._guest_queue:
+        if user_id in self._guest_queue or self._running_guest_uid == user_id:
             raise RuntimeError(t("guest.dup_queue_err", locale=locale))
         if len(self._guest_queue) >= self._max_guest_queue:
             raise RuntimeError(t("guest.queue_full_err", locale=locale))
@@ -174,42 +211,61 @@ class SlotScheduler:
                 await on_queued(len(self._guest_queue))
                 notified = True
             async with self._guest_lock:
-                while self._live_admin_count() + self._live_guest_count() >= self._max_total:
-                    active = active_ids_fn()
-                    if await self.guest_pool.evict_oldest_idle(
-                        active_ids=active, reason="guest_fifo"
-                    ):
-                        continue
-                    if self._live_admin_count() > 1 and await self.admin_pool.evict_oldest_idle(
-                        active_ids=active, reason="guest_share"
-                    ):
-                        continue
-                    if not notified and on_queued is not None:
-                        await on_queued(1)
-                        notified = True
-                    self._slot_freed.clear()
-                    with suppress(TimeoutError):
-                        await asyncio.wait_for(self._slot_freed.wait(), timeout=0.5)
-                if self.guest_acp is not None:
-                    if (
-                        self._active_guest_uid is not None
-                        and self._active_guest_uid != user_id
-                        and self.guest_acp.is_running
-                    ):
-                        for sid in list(self.guest_pool.loaded_sessions):
-                            await self.guest_pool.close(sid)
-                        await self.guest_acp.stop()
-                        self.guest_pool.sync_epoch()
-                        log.info(
-                            "guest_acp_switched_namespace",
-                            prev_uid=self._active_guest_uid,
-                            next_uid=user_id,
-                        )
-                    if hasattr(self.guest_acp, "set_extra_env"):
-                        self.guest_acp.set_extra_env({"AGY_GUEST_UID": str(user_id)})
-                    self._active_guest_uid = user_id
-                self._last_guest_ts = self._clock()
-                yield self.guest_pool
+                if user_id in self._guest_queue:
+                    self._guest_queue.remove(user_id)
+                self._running_guest_uid = user_id
+                try:
+                    while True:
+                        async with self._budget_lock:
+                            total = self._live_admin_count() + self._live_guest_count()
+                            reusing_own = (
+                                target_session_id is not None
+                                and self._active_guest_uid == user_id
+                                and self.guest_pool.is_loaded(target_session_id)
+                            )
+                            if total < self._max_total or (
+                                reusing_own and total == self._max_total
+                            ):
+                                break
+                            active = active_ids_fn()
+                            if not reusing_own and await self.guest_pool.evict_oldest_idle(
+                                active_ids=active, reason="guest_fifo"
+                            ):
+                                continue
+                            if self._live_admin_count() > 1 and (
+                                await self.admin_pool.evict_oldest_idle(
+                                    active_ids=active, reason="guest_share"
+                                )
+                            ):
+                                continue
+                        if not notified and on_queued is not None:
+                            await on_queued(1)
+                            notified = True
+                        self._slot_freed.clear()
+                        with suppress(TimeoutError):
+                            await asyncio.wait_for(self._slot_freed.wait(), timeout=0.5)
+                    if self.guest_acp is not None:
+                        if (
+                            self._active_guest_uid is not None
+                            and self._active_guest_uid != user_id
+                            and self.guest_acp.is_running
+                        ):
+                            for sid in list(self.guest_pool.loaded_sessions):
+                                await self.guest_pool.close(sid)
+                            await self.guest_acp.stop()
+                            self.guest_pool.sync_epoch()
+                            log.info(
+                                "guest_acp_switched_namespace",
+                                prev_uid=self._active_guest_uid,
+                                next_uid=user_id,
+                            )
+                        if hasattr(self.guest_acp, "set_extra_env"):
+                            self.guest_acp.set_extra_env({"AGY_GUEST_UID": str(user_id)})
+                        self._active_guest_uid = user_id
+                    self._last_guest_ts = self._clock()
+                    yield self.guest_pool
+                finally:
+                    self._running_guest_uid = None
         finally:
             self._last_guest_ts = self._clock()
             if user_id in self._guest_queue:

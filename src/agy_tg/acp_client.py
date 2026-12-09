@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -154,33 +155,47 @@ class AcpClient:
             )
             self._reader_task = asyncio.create_task(self._read_loop())
             self._stderr_task = asyncio.create_task(self._drain_stderr())
-            await self._request(
-                "initialize",
-                {
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {"name": "agy-tg", "version": __version__},
-                },
-                timeout=30.0,
-            )
+            try:
+                await self._request(
+                    "initialize",
+                    {
+                        "protocolVersion": 1,
+                        "clientCapabilities": {},
+                        "clientInfo": {"name": "agy-tg", "version": __version__},
+                    },
+                    timeout=30.0,
+                )
+            except BaseException:
+                await self._stop_unlocked()
+                raise
             self.process_epoch += 1
             log.info("acp_initialized", pid=self._proc.pid, epoch=self.process_epoch)
 
-    async def stop(self) -> None:
-        """Gracefully terminate the `agy acp` subprocess."""
+    async def _stop_unlocked(self) -> None:
+        had_proc = self._proc is not None
         for task in (self._reader_task, self._stderr_task):
-            if task is not None:
+            if task is not None and task is not asyncio.current_task():
                 task.cancel()
         self._reader_task = self._stderr_task = None
-        if self._proc is not None and self._proc.returncode is None:
-            self._proc.terminate()
-            try:
-                await asyncio.wait_for(self._proc.wait(), timeout=5.0)
-            except TimeoutError:
-                self._proc.kill()
-                await self._proc.wait()
+        proc = self._proc
         self._proc = None
         self._binary_identity = None
+        if proc is not None and proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5.0)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+        if had_proc:
+            self.process_epoch += 1
+
+    async def stop(self) -> None:
+        """Gracefully terminate the `agy acp` subprocess."""
+        await self._stop_unlocked()
 
     def register_listener(self, session_id: str, cb: UpdateCallback) -> None:
         self._listeners[session_id] = cb
@@ -207,12 +222,17 @@ class AcpClient:
         model: str | None = None,
         effort: str | None = None,
         mode: str = "project",
+        locale: str = "en",
     ) -> AcpSessionInfo:
         await self.start()
         params: dict[str, Any] = {
             "cwd": cwd,
             "mcpServers": [],
-            "_meta": {"antigravity": {"systemPrompt": {"append": system_append_for_mode(mode)}}},
+            "_meta": {
+                "antigravity": {
+                    "systemPrompt": {"append": system_append_for_mode(mode, locale=locale)}
+                }
+            },
         }
         if extra_dirs:
             params["additionalDirectories"] = list(extra_dirs)
@@ -238,7 +258,8 @@ class AcpClient:
         return self._capture_info({"sessionId": session_id, **res})
 
     async def close_session(self, session_id: str) -> None:
-        await self.start()
+        if not self.is_running:
+            return
         try:
             await self._request("session/close", {"sessionId": session_id}, timeout=15.0)
         except AcpError:
@@ -309,9 +330,12 @@ class AcpClient:
         if self._proc is None or self._proc.stdin is None:
             raise AcpError("ACP process is not running")
         line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        async with self._write_lock:
-            self._proc.stdin.write(line)
-            await self._proc.stdin.drain()
+        try:
+            async with self._write_lock:
+                self._proc.stdin.write(line)
+                await self._proc.stdin.drain()
+        except OSError as exc:
+            raise AcpError(f"ACP transport write error: {type(exc).__name__}") from exc
 
     async def _request(
         self, method: str, params: dict[str, Any], *, timeout: float
@@ -331,9 +355,10 @@ class AcpClient:
         return res if isinstance(res, dict) else {}
 
     async def _read_loop(self) -> None:
-        assert self._proc is not None and self._proc.stdout is not None
+        proc = self._proc
+        assert proc is not None and proc.stdout is not None
         try:
-            while raw := await self._proc.stdout.readline():
+            while raw := await proc.stdout.readline():
                 try:
                     msg = json.loads(raw.decode("utf-8", errors="replace"))
                 except json.JSONDecodeError:
@@ -347,7 +372,16 @@ class AcpClient:
                         fut.set_result(msg)
                 elif msg.get("method") == "session/update":
                     await self._dispatch_update(msg.get("params"))
+        except (ValueError, OSError) as exc:
+            log.warning("acp_read_loop_error", error=type(exc).__name__)
         finally:
+            if self._proc is proc:
+                if proc.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.terminate()
+                self._proc = None
+                self._binary_identity = None
+                self.process_epoch += 1
             err = AcpError("ACP subprocess exited unexpectedly")
             for fut in list(self._pending.values()):
                 if not fut.done():

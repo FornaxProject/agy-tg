@@ -118,6 +118,7 @@ async def get_available_models(ctrl: BridgeController) -> list[ModelChoice]:
     if ctrl.guest_acp is not None and ctrl.guest_acp.available_models:
         ctrl.acp.available_models = list(ctrl.guest_acp.available_models)
         return ctrl.acp.available_models
+    proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
             ctrl.cfg.agy_bin,
@@ -131,6 +132,11 @@ async def get_available_models(ctrl: BridgeController) -> list[ModelChoice]:
             if parsed:
                 ctrl.acp.available_models = parsed
                 return parsed
+    except TimeoutError:
+        if proc is not None and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        log.warning("agy_models_cli_fallback_timeout")
     except Exception:
         log.warning("agy_models_cli_fallback_failed")
     return ctrl.acp.available_models
@@ -140,9 +146,8 @@ async def build_models_screen(
     ctrl: BridgeController, chat_id: int, thread_id: int, *, user_id: int | None = None
 ) -> Screen:
     rec = await ctrl.ensure_session(chat_id, thread_id, user_id=user_id)
-    return render_models_screen(
-        ctrl.acp.available_models, rec.model, rec.effort, locale=ctrl.locale_for(user_id)
-    )
+    models = await get_available_models(ctrl)
+    return render_models_screen(models, rec.model, rec.effort, locale=ctrl.locale_for(user_id))
 
 
 async def build_efforts_screen(
@@ -156,11 +161,14 @@ async def build_efforts_screen(
 
 async def build_quota_screen(ctrl: BridgeController, *, user_id: int | None = None) -> Screen:
     loc = ctrl.locale_for(user_id)
+    is_guest = ctrl.is_guest_user(user_id)
     try:
-        if ctrl.is_guest_user(user_id) and user_id is not None:
+        if is_guest and user_id is not None:
             user = ctrl.user_store.get_user(user_id)
             if user is None:
-                return render_quota_error(RuntimeError("User profile not found"), locale=loc)
+                return render_quota_error(
+                    RuntimeError("User profile not found"), locale=loc, is_guest=True
+                )
             model_id, _ = ctrl.resolve_model_effort_for_user(None, user_id)
             rows = await ctrl.fetch_guest_quota_rows()
             html = render_guest_quota_html(
@@ -168,11 +176,17 @@ async def build_quota_screen(ctrl: BridgeController, *, user_id: int | None = No
             )
             return render_guest_quota_screen(html, locale=loc)
         rows = await ctrl._fetch_quota_rows()
+        guest_rows = rows
+        if ctrl.scheduler.guest_enabled:
+            try:
+                guest_rows = await ctrl.fetch_guest_quota_rows()
+            except Exception:
+                guest_rows = rows
         summary = summarize_guest_usage(
-            ctrl.user_store, rows, default_model=ctrl.cfg.guest_default_model
+            ctrl.user_store, guest_rows, default_model=ctrl.cfg.guest_default_model
         )
         return render_quota_screen(
             rows, guest_summary=summary, tz_name=ctrl.cfg.timezone, locale=loc
         )
     except Exception as exc:
-        return render_quota_error(exc, locale=loc)
+        return render_quota_error(exc, locale=loc, is_guest=is_guest)

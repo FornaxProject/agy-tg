@@ -163,8 +163,13 @@ async def submit_guest_prompt(
             )
 
         try:
+            existing_rec = ctrl.store.get(chat_id, thread_id)
             async with ctrl.scheduler.guest_turn_slot(
-                user_id, active_ids_fn=ctrl.active_session_ids, on_queued=_on_queued, locale=loc
+                user_id,
+                active_ids_fn=ctrl.active_session_ids,
+                on_queued=_on_queued,
+                target_session_id=existing_rec.session_id if existing_rec is not None else None,
+                locale=loc,
             ) as gpool:
                 if queue_msg[0] is not None:
                     await delete_message_safe(ctrl.tg, chat_id, queue_msg[0])
@@ -176,10 +181,12 @@ async def submit_guest_prompt(
                     ctrl, chat_id, thread_id, user_id, gpool, first_text=text
                 )
                 overlap_win = ctrl.quota_guard.begin_guest_window()
+                before_fetch_ok = True
                 try:
                     q_rows = await ctrl.fetch_guest_quota_rows()
                 except Exception:
                     q_rows = []
+                    before_fetch_ok = False
                 q_check = check_guest_quota(
                     user=guest,
                     model_id=rec.model,
@@ -187,6 +194,7 @@ async def submit_guest_prompt(
                     user_store=ctrl.user_store,
                     tz_name=ctrl.cfg.timezone,
                     locale=loc,
+                    fetch_failed=not before_fetch_ok,
                 )
                 if not q_check.allowed:
                     await send_topic_message(
@@ -212,7 +220,9 @@ async def submit_guest_prompt(
                     return ctrl.register_original_batch(paths, user_id=user_id)
 
                 async def _on_done(res: PromptResult | None) -> None:
-                    if ctrl.quota_guard.had_owner_overlap(overlap_win):
+                    if ctrl.cfg.shared_quota_account and ctrl.quota_guard.had_owner_overlap(
+                        overlap_win
+                    ):
                         log.info(
                             "guest_quota_overlap_skipped",
                             user_id=user_id,
@@ -231,6 +241,7 @@ async def submit_guest_prompt(
                         after_rows=after_rows,
                         tokens=res.total_tokens if res is not None else 0,
                         user_store=ctrl.user_store,
+                        before_fetch_ok=before_fetch_ok,
                     )
                     log.info("guest_quota_charged", user_id=user_id, model=rec.model, deltas=deltas)
 
@@ -252,12 +263,34 @@ async def submit_guest_prompt(
                     locale=loc,
                 )
                 gpool.touch_if_loaded(rec.session_id)
-        except (RuntimeError, AcpError) as exc:
+        except (RuntimeError, ValueError) as exc:
+            safe_msgs = {
+                t("guest.disabled_err", locale=loc),
+                t("guest.dup_queue_err", locale=loc),
+                t("guest.queue_full_err", locale=loc),
+                t("guest.busy_slots_err", locale=loc),
+                t("turn.file_too_large", locale=loc),
+            }
+            msg_text = (
+                str(exc) if str(exc) in safe_msgs else t("common.guest_internal_error", locale=loc)
+            )
+            if str(exc) not in safe_msgs:
+                log.warning("guest_turn_runtime_error", user_id=user_id, error=type(exc).__name__)
+            await send_topic_message(
+                ctrl.tg, chat_id, f"⚠️ <b>{escape_html(msg_text)}</b>", thread_id=thread_id
+            )
+        except Exception:
+            log.exception("guest_turn_unexpected_error", user_id=user_id)
+            await send_topic_message(
+                ctrl.tg,
+                chat_id,
+                f"⚠️ <b>{escape_html(t('common.guest_internal_error', locale=loc))}</b>",
+                thread_id=thread_id,
+            )
+        finally:
             if queue_msg[0] is not None:
                 await delete_message_safe(ctrl.tg, chat_id, queue_msg[0])
-            await send_topic_message(
-                ctrl.tg, chat_id, f"⚠️ <b>{escape_html(str(exc))}</b>", thread_id=thread_id
-            )
+                queue_msg[0] = None
 
     task = asyncio.create_task(_run())
     ctrl.register_active_turn_task(key, task)

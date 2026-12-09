@@ -42,7 +42,9 @@ class Settings(BaseSettings):
     guest_enabled: bool = False
     guest_allow_sandbox_shell: bool = False
     guest_linux_user: str = "agy-guest"
+    guest_agy_bin: str = "/usr/local/libexec/agy-guest/agy"
     guest_data_root: Path = Field(default_factory=lambda: Path("/var/lib/agy-guest"))
+    shared_quota_account: bool = False
     guest_default_model: str = "gemini-4-carbon"
     guest_default_effort: str = "low"
     guest_default_limit_5h_pct: float = 10.0

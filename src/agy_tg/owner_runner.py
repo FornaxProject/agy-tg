@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from agy_tg.acp_types import AcpError
+from agy_tg.auth import scrub_sensitive_text
 from agy_tg.i18n import t
 from agy_tg.questions import QuestionSession
 from agy_tg.render import send_topic_message
@@ -47,7 +48,7 @@ async def submit_owner_prompt(
             ctrl.tg,
             chat_id,
             f"❌ <b>{t('common.session_error_title', locale=loc)}</b>\n"
-            f"<code>{escape_html(str(exc)[:300])}</code>",
+            f"<code>{escape_html(scrub_sensitive_text(str(exc))[:300])}</code>",
             thread_id=thread_id,
         )
         return
@@ -100,7 +101,9 @@ async def submit_owner_prompt(
     ctrl._active_turns[key] = task
     ctrl._active_turn_sessions[key] = rec.session_id
 
-    def _cleanup(_done: asyncio.Task[None]) -> None:
+    def _cleanup(done: asyncio.Task[None]) -> None:
+        if not done.cancelled() and (exc := done.exception()) is not None:
+            log.warning("owner_turn_unhandled_error", error=type(exc).__name__)
         if ctrl._active_turns.get(key) is task:
             ctrl._active_turns.pop(key, None)
             ctrl._active_turn_sessions.pop(key, None)
