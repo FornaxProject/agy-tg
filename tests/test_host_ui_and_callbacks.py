@@ -250,7 +250,7 @@ def _setup_multi_host(
     lcfg = HostConfig(
         host_id=LOCAL_HOST_ID,
         kind="local",
-        label="200 agy",
+        label="Primary Server",
         projects_root=str(cfg.projects_root),
         brain_root=str(cfg.brain_root),
         scratch_dir=str(cfg.scratch_dir),
@@ -367,7 +367,7 @@ async def test_multihost_command_rbac_separate_quotas_and_model_routing(tmp_path
         q_loc_txt, _ = await ctrl.build_quota_screen(
             user_id=100, host_id=LOCAL_HOST_ID, chat_id=100, thread_id=0
         )
-        assert "200 agy" in q_loc_txt
+        assert "Primary Server" in q_loc_txt
         assert "95%" in q_loc_txt
 
         # Open session on laptop-wsl, verify badges in menu, pinned card, sessions, and turn footer

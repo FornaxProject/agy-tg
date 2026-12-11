@@ -294,14 +294,14 @@ def test_load_host_configs_toml_json_and_validation(tmp_path: Path) -> None:
     assert [h.host_id for h in only_local] == [LOCAL_HOST_ID]
 
     cfg.hosts_file.write_text(
-        '[hosts.local]\nlabel = "200 agy"\n\n'
+        '[hosts.local]\nlabel = "Primary Server"\n\n'
         '[hosts.laptop-wsl]\nkind = "ssh"\nlabel = "Laptop WSL"\n'
         'ssh_target = "laptop-wsl"\nmax_live_workers = 3\n',
         encoding="utf-8",
     )
     loaded = load_host_configs(cfg)
     assert [h.host_id for h in loaded] == [LOCAL_HOST_ID, "laptop-wsl"]
-    assert loaded[0].display_label == "200 agy"
+    assert loaded[0].display_label == "Primary Server"
     assert loaded[1].max_live_workers == 3
 
     bad_json = json.dumps({"bad-host": {"kind": "ssh", "ssh_target": "-oProxyCommand=id"}})

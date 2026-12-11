@@ -1,6 +1,6 @@
 # ADR-0002: Multi-Host Execution Backends with Parallel Background Turns
 
-- **Status:** Proposed
+- **Status:** Implemented (on dev branch `feat/multi-host-backends`, live-verified across primary Linux host + remote WSL2 workstation)
 - **Date:** 2026-12-11
 - **Target:** `agy-tg` `v1.2.0` (post-`v1.1.0`)
 
@@ -70,15 +70,15 @@ Introduce a typed `HostBackend` registry managed by `BridgeController` (owner-on
 
 - **Owner-only boundary:** Remote hosts are never exposed to `guest` users; `GuestRunner` and `SlotScheduler` remain strictly bound to local `agy-guest` + Bubblewrap.
 - **No `shell=True`, no secret leakage:** SSH argv lists are built strictly as tuples with `BatchMode=yes`, `IdentitiesOnly=yes`, explicit `IdentityFile`, and pre-verified `known_hosts` (never `StrictHostKeyChecking=no`). Remote paths are validated against the host's configured `projects_root` / `brain_root` before reading.
-- **Shared account quota:** When multiple hosts authenticate with the same Google AI account, 5h/7d quota buckets are shared upstream; `quota_guard` treats local + remote owner turns as one quota pool while reporting per-host worker counts independently.
+- **Independent per-host quotas:** Each execution host authenticates with its own Google AI account and quota buckets. `/quota` displays host switcher tabs in multi-host mode, `_quota_watchdog` monitors every online host independently (keyed by `(host_id, group, window, reset_iso)`), and `QuotaOverlapGuard` tracks only `local` owner turns because guests are strictly local.
 
 ## Implementation Plan (Vertical Stages)
 
 | Stage | Scope | Key Files |
 | --- | --- | --- |
-| **Stage 1 — Core Abstraction & DB** | `HostBackend`, `LocalTransport`, `HostRegistry`, SQLite `host_id` migration; zero behavior change for single-host setups | `host_backend.py` (new), `store.py`, `config.py`, `handlers.py` |
-| **Stage 2 — `SshTransport` & Remote IO** | Bounded-timeout SSH ACP spawn, remote `list_projects`, `upload_file`, `list_artifacts`, `read_file`, health/offline isolation, hermetic fake-transport unit tests | `ssh_transport.py` (new), `artifacts.py`, `attachments.py`, `turn_runner.py`, `owner_runner.py` |
-| **Stage 3 — Telegram UX & i18n** | `/host` command, host picker & badges, status view, EN/RU locale parity, live two-host integration test | `ui_menus.py`, `ui_pickers.py`, `callbacks.py`, `locales/{en,ru}.toml` |
+| **Stage 1 — Core Abstraction & DB** | `HostConfig`, `HostTransport`, `LocalTransport`, `HostRegistry`, SQLite `host_id` + `chat_hosts` migration, per-session active turn tracking | `host_types.py`, `host_config.py`, `local_transport.py`, `host_registry.py`, `store.py`, `config.py`, `handlers.py`, `session_service.py` |
+| **Stage 2 — `SshTransport` & Remote IO** | Bounded-timeout SSH ACP spawn (`check_binary_stale=False`), Zero-Trust JSON-over-stdin remote FS helper (`O_NOFOLLOW`, root jail, secret blocks), remote uploads/artifacts/originals, offline isolation | `ssh_argv.py`, `ssh_transport.py`, `remote_fs_script.py`, `artifacts.py`, `attachments.py`, `turn_delivery.py`, `turn_runner.py`, `owner_runner.py` |
+| **Stage 3 — Telegram UX, Per-Host Quotas & i18n** | `/host` command, `CB_HOST` owner-only callbacks, host badges, per-host `/quota` tabs & watchdog, EN/RU locale parity, live two-host E2E verification | `ui_hosts.py`, `host_callbacks.py`, `ui_menus.py`, `ui_pickers.py`, `screen_builders.py`, `pinned_status.py`, `callbacks.py`, `screen_router.py`, `locales/{en,ru}.toml` |
 
 ## Operational Considerations (Workstation / Laptop Hosts)
 
