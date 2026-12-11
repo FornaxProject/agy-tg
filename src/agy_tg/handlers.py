@@ -417,6 +417,13 @@ class BridgeController:
             self, chat_id, thread_id, page=page, user_id=user_id
         )
 
+    async def build_artifacts_screen_async(
+        self, chat_id: int, thread_id: int, *, page: int = 0, user_id: int | None = None
+    ) -> Screen:
+        return await screen_builders.build_artifacts_screen_async(
+            self, chat_id, thread_id, page=page, user_id=user_id
+        )
+
     def build_menu_screen(
         self, chat_id: int, thread_id: int, *, user_id: int | None = None
     ) -> Screen:
@@ -427,6 +434,19 @@ class BridgeController:
     ) -> Screen:
         return screen_builders.build_projects_screen(self, group=group, page=page, user_id=user_id)
 
+    async def build_projects_screen_async(
+        self,
+        chat_id: int,
+        thread_id: int,
+        *,
+        group: str = "all",
+        page: int = 0,
+        user_id: int | None = None,
+    ) -> Screen:
+        return await screen_builders.build_projects_screen_async(
+            self, chat_id, thread_id, group=group, page=page, user_id=user_id
+        )
+
     def build_sessions_screen(
         self, chat_id: int, thread_id: int, *, page: int = 0, user_id: int | None = None
     ) -> Screen:
@@ -434,8 +454,8 @@ class BridgeController:
             self, chat_id, thread_id, page=page, user_id=user_id
         )
 
-    async def get_available_models(self) -> list[ModelChoice]:
-        return await screen_builders.get_available_models(self)
+    async def get_available_models(self, *, host_id: str = LOCAL_HOST_ID) -> list[ModelChoice]:
+        return await screen_builders.get_available_models(self, host_id=host_id)
 
     async def build_models_screen(
         self, chat_id: int, thread_id: int, *, user_id: int | None = None

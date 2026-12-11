@@ -39,7 +39,14 @@ def _group_cb_token(group: str, present_groups: list[str]) -> str:
 
 
 def render_projects_screen(
-    projects: list[str], *, group: str = "all", page: int = 0, locale: str = "en"
+    projects: list[str],
+    *,
+    group: str = "all",
+    page: int = 0,
+    host_label: str = "",
+    host_online: bool = True,
+    host_cb: str | None = None,
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build paginated project picker with group filter tabs."""
     present_groups = sorted({p.split("/", 1)[0] for p in projects if "/" in p})
@@ -66,13 +73,28 @@ def render_projects_screen(
     section_line = t(
         "pickers.projects_section", locale=locale, group=escape_html(group_lbl), total=total
     )
+    header_parts = [t("pickers.projects_title", locale=locale)]
+    if host_label:
+        header_parts.append(t("menu.host_row", locale=locale, host=escape_html(host_label)))
+        if not host_online:
+            header_parts.append(
+                t("hosts.offline_projects_banner", locale=locale, host=escape_html(host_label))
+            )
     text = (
-        f"{t('pickers.projects_title', locale=locale)}\n\n"
-        f"{section_line}\n\n"
-        f"{t('pickers.projects_manual_hint', locale=locale)}"
+        "\n".join(header_parts)
+        + f"\n\n{section_line}\n\n"
+        + f"{t('pickers.projects_manual_hint', locale=locale)}"
     )
 
     kb = InlineKeyboardBuilder()
+    if host_cb is not None and host_label:
+        kb.row(
+            styled_btn(
+                t("hosts.btn_switch_host", locale=locale, host=host_label),
+                host_cb,
+                limit=LIST_BTN_LIMIT,
+            )
+        )
     kb.row(
         styled_btn(t("menu.just_chat", locale=locale), CB_NAV.encode("chat")),
         styled_btn(t("menu.blank_project", locale=locale), CB_NAV.encode("blank"), style="primary"),
@@ -166,6 +188,8 @@ def render_sessions_screen(
     page: int = 0,
     hot_sessions: frozenset[str] | set[str] = frozenset(),
     is_owner: bool = True,
+    host_labels: dict[str, str] | None = None,
+    projects_roots: dict[str, Path] | None = None,
     locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build paginated recent sessions switcher."""
@@ -199,7 +223,15 @@ def render_sessions_screen(
         is_cur = current is not None and current.session_id == rec.session_id
         is_hot = rec.session_id in hot_sessions
         mark = ("✅ " if is_cur else "") + ("🟢 " if is_hot else "")
-        label = f"{session_display_label(projects_root, rec, locale=locale)} · {rec.model}"
+        rec_root = (
+            projects_roots.get(rec.host_id, projects_root)
+            if projects_roots is not None
+            else projects_root
+        )
+        host_tag = ""
+        if is_owner and host_labels is not None:
+            host_tag = f"[{host_labels.get(rec.host_id, rec.host_id)}] "
+        label = f"{host_tag}{session_display_label(rec_root, rec, locale=locale)} · {rec.model}"
         lines.append(f"{mark}<b>{idx}.</b> <code>{escape_html(label)}</code>")
         btn_label = f"{mark}{label}"
         kb.row(styled_btn(btn_label, CB_RESUME.encode(rec.session_id[:36]), limit=LIST_BTN_LIMIT))

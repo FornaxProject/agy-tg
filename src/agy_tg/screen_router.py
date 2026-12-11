@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from agy_tg.admin_ui import render_access_menu
 from agy_tg.blank_callbacks import show_screen
 from agy_tg.commands import help_html
+from agy_tg.host_callbacks import build_hosts_screen
 from agy_tg.i18n import SUPPORTED_LOCALES, t
 from agy_tg.project_blank import parse_name_and_description
 from agy_tg.render import send_topic_message
@@ -42,11 +43,13 @@ async def dispatch_reply_button(
     if text in _REPLY_MENU_TEXTS:
         screen = ctrl.build_menu_screen(chat_id, thread_id, user_id=user_id)
     elif is_owner and text in _REPLY_PROJ_TEXTS:
-        screen = ctrl.build_projects_screen(user_id=user_id)
+        screen = await ctrl.build_projects_screen_async(chat_id, thread_id, user_id=user_id)
     elif is_owner and text in _REPLY_MODEL_TEXTS:
         screen = await ctrl.build_models_screen(chat_id, thread_id, user_id=user_id)
     elif text in _REPLY_QUOTA_TEXTS:
-        screen = await ctrl.build_quota_screen(user_id=user_id)
+        screen = await ctrl.build_quota_screen(
+            user_id=user_id, chat_id=chat_id, thread_id=thread_id
+        )
     else:
         return False
     ctrl.cancel_draft_input(chat_id, thread_id)
@@ -69,8 +72,9 @@ async def dispatch_draft_input(
     loc = ctrl.locale_for(user_id if user_id is not None else ctrl.auth.owner_id)
     slug, desc = parse_name_and_description(text)
     if slug is not None:
-        target = ctrl.cfg.projects_root / draft.group / slug
-        if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=user_id)
+        backend = ctrl.hosts.require(active_host)
+        if await backend.transport.dir_exists_nonempty(draft.group, slug):
             dir_body = t(
                 "blank.dir_exists_body",
                 locale=loc,
@@ -94,7 +98,7 @@ async def dispatch_draft_input(
 
 
 _OWNER_ONLY_CMDS: frozenset[str] = frozenset(
-    {"/blank", "/create", "/new", "/model", "/effort", "/access"}
+    {"/blank", "/create", "/new", "/model", "/effort", "/access", "/host"}
 )
 
 
@@ -170,19 +174,56 @@ async def dispatch_command(
         )
         return True
 
+    if cmd == "/host":
+        ctrl.cancel_draft_input(chat_id, thread_id)
+        if arg:
+            want = arg.strip().lower()
+            matched = next(
+                (
+                    b
+                    for b in ctrl.hosts.all_hosts()
+                    if b.host_id.lower() == want or b.display_label.lower() == want
+                ),
+                None,
+            )
+            if matched is not None:
+                ctrl.set_chat_host_id(chat_id, thread_id, matched.host_id)
+            else:
+                await send_topic_message(
+                    ctrl.tg,
+                    chat_id,
+                    f"⚠️ {escape_html(t('hosts.toast_not_found', locale=loc))}: "
+                    f"<code>{escape_html(arg.strip()[:40])}</code>",
+                    thread_id=thread_id,
+                )
+        await ctrl.send_screen(
+            chat_id, thread_id, build_hosts_screen(ctrl, chat_id, thread_id, user_id=user_id)
+        )
+        return True
+
     if cmd == "/new":
         ctrl.cancel_draft_input(chat_id, thread_id)
         if arg:
             tokens = arg.split()
+            active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=user_id)
+            backend = ctrl.hosts.require(active_host)
             refs = tuple(
-                str(ctrl.resolve_dir(tok[4:])) for tok in tokens[1:] if tok.startswith("ref:")
+                [
+                    await backend.transport.resolve_dir(tok[4:])
+                    for tok in tokens[1:]
+                    if tok.startswith("ref:")
+                ]
             )
-            cwd = ctrl.resolve_dir(tokens[0], create_if_new=True)
+            cwd = await backend.transport.resolve_dir(tokens[0], create_if_new=True)
             await ctrl.open_new_session(
-                chat_id, thread_id, str(cwd), refs, announce=True, user_id=user_id
+                chat_id, thread_id, cwd, refs, announce=True, user_id=user_id, host_id=active_host
             )
         else:
-            await ctrl.send_screen(chat_id, thread_id, ctrl.build_projects_screen(user_id=user_id))
+            await ctrl.send_screen(
+                chat_id,
+                thread_id,
+                await ctrl.build_projects_screen_async(chat_id, thread_id, user_id=user_id),
+            )
         return True
 
     if cmd == "/sessions":
@@ -195,7 +236,9 @@ async def dispatch_command(
     if cmd == "/artifacts":
         ctrl.cancel_draft_input(chat_id, thread_id)
         await ctrl.send_screen(
-            chat_id, thread_id, ctrl.build_artifacts_screen(chat_id, thread_id, user_id=user_id)
+            chat_id,
+            thread_id,
+            await ctrl.build_artifacts_screen_async(chat_id, thread_id, user_id=user_id),
         )
         return True
 
@@ -206,7 +249,9 @@ async def dispatch_command(
             if cmd == "/model"
             else await ctrl.build_efforts_screen(chat_id, thread_id, user_id=user_id)
             if cmd == "/effort"
-            else await ctrl.build_quota_screen(user_id=user_id)
+            else await ctrl.build_quota_screen(
+                user_id=user_id, chat_id=chat_id, thread_id=thread_id
+            )
         )
         await ctrl.send_screen(chat_id, thread_id, screen)
         return True
@@ -223,7 +268,7 @@ async def dispatch_command(
                 ctrl.tg, chat_id, t("common.no_active_session", locale=loc), thread_id=thread_id
             )
         else:
-            lbl = session_display_label(ctrl.cfg.projects_root, rec, locale=loc)
+            lbl = session_display_label(ctrl.projects_root_for(rec.host_id), rec, locale=loc)
             await ctrl.send_screen(chat_id, thread_id, render_close_confirm(lbl, locale=loc))
         return True
 

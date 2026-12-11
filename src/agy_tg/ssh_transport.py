@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import shlex
 import time
-from pathlib import Path
 from typing import Any
-
-import structlog
 
 from agy_tg.acp_types import ModelChoice, parse_cli_models
 from agy_tg.artifacts import ArtifactInfo
@@ -19,15 +15,13 @@ from agy_tg.host_types import HostConfig, HostHealth, RemoteFileStat
 from agy_tg.project_blank import ProjectDraft
 from agy_tg.quota import QuotaRow, parse_usage_json
 from agy_tg.remote_fs_script import REMOTE_FS_SCRIPT
-
-log = structlog.get_logger(__name__)
-
-
-def _remote_bin_expr(agy_bin: str) -> str:
-    """Return a safe POSIX shell expression for the remote agy binary path."""
-    if agy_bin.startswith("~/"):
-        return f'"$HOME"/{shlex.quote(agy_bin[2:])}'
-    return shlex.quote(agy_bin)
+from agy_tg.ssh_argv import (
+    build_ssh_base_argv,
+    parse_remote_artifacts,
+    parse_remote_file_stats,
+    remote_bin_expr,
+    run_ssh_command,
+)
 
 
 class SshTransport:
@@ -63,29 +57,10 @@ class SshTransport:
 
     def ssh_base_argv(self) -> tuple[str, ...]:
         """Build hardened, non-interactive SSH argv prefix (never StrictHostKeyChecking=no)."""
-        argv: list[str] = [
-            "ssh",
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "ServerAliveCountMax=3",
-            "-o",
-            f"ConnectTimeout={self._cfg.connect_timeout_sec}",
-        ]
-        if self._cfg.identity_file:
-            argv.extend(["-i", self._cfg.identity_file, "-o", "IdentitiesOnly=yes"])
-        if self._cfg.known_hosts:
-            argv.extend(["-o", f"UserKnownHostsFile={self._cfg.known_hosts}"])
-        argv.extend(["--", self._cfg.ssh_target])
-        return tuple(argv)
+        return build_ssh_base_argv(self._cfg)
 
     def acp_command(self) -> tuple[str, ...]:
-        bin_expr = _remote_bin_expr(self._cfg.agy_bin)
+        bin_expr = remote_bin_expr(self._cfg.agy_bin)
         remote_cmd = f"{bin_expr} acp --dangerously-skip-permissions --process-per-session"
         return (*self.ssh_base_argv(), remote_cmd)
 
@@ -97,26 +72,13 @@ class SshTransport:
         timeout: float | None = None,
     ) -> tuple[int, bytes, bytes]:
         eff_timeout = timeout if timeout is not None else float(self._cfg.io_timeout_sec)
-        proc = await asyncio.create_subprocess_exec(
-            *self.ssh_base_argv(),
+        return await run_ssh_command(
+            self.ssh_base_argv(),
+            self.host_id,
             remote_cmd,
-            stdin=asyncio.subprocess.PIPE
-            if stdin_bytes is not None
-            else asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdin_bytes=stdin_bytes,
+            timeout=eff_timeout,
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(stdin_bytes), timeout=eff_timeout
-            )
-        except TimeoutError:
-            proc.kill()
-            await proc.wait()
-            raise RuntimeError(
-                f"SSH host '{self.host_id}' timed out after {eff_timeout:.0f}s"
-            ) from None
-        return (proc.returncode if proc.returncode is not None else 1, stdout, stderr)
 
     async def _rpc_fs(
         self, payload: dict[str, Any], *, timeout: float | None = None
@@ -160,9 +122,8 @@ class SshTransport:
 
     async def ensure_scratch_dir(self) -> str:
         resp = await self._rpc_fs({"op": "ensure_dir", "path": self._cfg.scratch_dir})
-        resolved = str(resp["path"])
-        self._resolved_scratch_dir = resolved
-        return resolved
+        self._resolved_scratch_dir = str(resp["path"])
+        return self._resolved_scratch_dir
 
     async def dir_exists_nonempty(self, group: str, slug: str) -> bool:
         resp = await self._rpc_fs(
@@ -204,25 +165,7 @@ class SshTransport:
         resp = await self._rpc_fs(
             {"op": "list_artifacts", "brain_root": self._cfg.brain_root, "session_id": session_id}
         )
-        raw_items = resp.get("items")
-        if not isinstance(raw_items, list):
-            return []
-        out: list[ArtifactInfo] = []
-        for item in raw_items:
-            if not isinstance(item, dict):
-                continue
-            out.append(
-                ArtifactInfo(
-                    path=Path(str(item["path"])),
-                    name=str(item["name"]),
-                    size=int(item["size"]),
-                    summary=str(item.get("summary", "")),
-                    user_facing=bool(item.get("user_facing", True)),
-                    request_feedback=bool(item.get("request_feedback", False)),
-                    updated_ts=float(item.get("updated_ts", 0.0)),
-                )
-            )
-        return out
+        return parse_remote_artifacts(resp.get("items"))
 
     async def filter_safe_files(
         self, candidates: list[str], allowed_roots: tuple[str, ...]
@@ -236,14 +179,7 @@ class SshTransport:
                 "allowed_roots": list(allowed_roots),
             }
         )
-        raw_items = resp.get("items")
-        if not isinstance(raw_items, list):
-            return []
-        return [
-            RemoteFileStat(path=str(it["path"]), name=str(it["name"]), size=int(it["size"]))
-            for it in raw_items
-            if isinstance(it, dict)
-        ]
+        return parse_remote_file_stats(resp.get("items"))
 
     async def read_file(
         self, path: str, *, allowed_roots: tuple[str, ...], max_bytes: int
@@ -281,12 +217,13 @@ class SshTransport:
                 checked_at=time.monotonic(),
                 error=scrub_sensitive_text(str(exc))[:200],
             )
-        if isinstance(resp.get("projects_root"), str) and resp["projects_root"]:
-            self._resolved_projects_root = resp["projects_root"]
-        if isinstance(resp.get("brain_root"), str) and resp["brain_root"]:
-            self._resolved_brain_root = resp["brain_root"]
-        if isinstance(resp.get("scratch_dir"), str) and resp["scratch_dir"]:
-            self._resolved_scratch_dir = resp["scratch_dir"]
+        for key, attr in (
+            ("projects_root", "_resolved_projects_root"),
+            ("brain_root", "_resolved_brain_root"),
+            ("scratch_dir", "_resolved_scratch_dir"),
+        ):
+            if isinstance(resp.get(key), str) and resp[key]:
+                setattr(self, attr, resp[key])
         latency = (time.monotonic() - started) * 1000.0
         return HostHealth(
             online=True,
@@ -296,7 +233,7 @@ class SshTransport:
         )
 
     async def fetch_quota(self) -> list[QuotaRow]:
-        bin_expr = _remote_bin_expr(self._cfg.agy_bin)
+        bin_expr = remote_bin_expr(self._cfg.agy_bin)
         rc, stdout, stderr = await self._run_ssh(f"{bin_expr} usage --json", timeout=25.0)
         if rc != 0:
             err = scrub_sensitive_text(stderr.decode("utf-8", errors="replace").strip())[:200]
@@ -304,11 +241,9 @@ class SshTransport:
         return parse_usage_json(stdout.decode("utf-8", errors="replace"))
 
     async def list_cli_models(self) -> list[ModelChoice]:
-        bin_expr = _remote_bin_expr(self._cfg.agy_bin)
+        bin_expr = remote_bin_expr(self._cfg.agy_bin)
         try:
             rc, stdout, _ = await self._run_ssh(f"{bin_expr} models", timeout=15.0)
         except Exception:
             return []
-        if rc != 0:
-            return []
-        return parse_cli_models(stdout.decode("utf-8", errors="replace"))
+        return parse_cli_models(stdout.decode("utf-8", errors="replace")) if rc == 0 else []
