@@ -51,7 +51,8 @@ Introduce a typed `HostBackend` registry managed by `BridgeController` (owner-on
 
 ### 3. Remote Transport Resilience & Lifecycle
 
-- Remote `agy acp` is invoked over non-interactive SSH (`ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=5 ...`).
+- Remote `agy acp` is invoked over non-interactive SSH (`ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=5 <ssh-alias> ...`).
+- **Preferred workstation topology — Reverse SSH Tunnel:** For laptops and WSL2 hosts behind endpoint firewalls (Windows Defender / Hyper-V / AV firewalls), VPNs, or dynamic DHCP leases, the remote workstation maintains an outbound `systemd --user` reverse tunnel (`ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:<port>:127.0.0.1:<port> <primary-host>`) to the primary bridge host's loopback. From `agy-tg`'s perspective it is a standard SSH alias (`HostName 127.0.0.1`, pinned host key), requiring zero inbound firewall ports on the workstation. Live probe verified JSON-RPC `initialize` (`protocolVersion: 1`) and `agy usage --json` over this path.
 - **Disconnect isolation:** If a remote host sleeps, reboots, or drops off the network:
   - Only turns bound to that `host_id` fail cleanly with a scrubbed offline error; the `local` backend and all other hosts remain completely unaffected.
   - Background health checks mark the remote host `offline` (shown in UI pickers) and lazily reconnect on the next user request once reachable.
