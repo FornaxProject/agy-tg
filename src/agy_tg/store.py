@@ -12,7 +12,7 @@ from pathlib import Path
 
 _SELECT_COLS = (
     "chat_id, thread_id, session_id, cwd, extra_dirs, model, effort, title, updated_at, mode, "
-    "user_id"
+    "user_id, host_id"
 )
 
 
@@ -31,6 +31,7 @@ class SessionRecord:
     updated_at: str
     mode: str = "project"
     user_id: int = 0
+    host_id: str = "local"
 
 
 class SessionStore:
@@ -59,6 +60,7 @@ class SessionStore:
                 updated_at TEXT NOT NULL,
                 mode TEXT NOT NULL DEFAULT 'project',
                 user_id INTEGER NOT NULL DEFAULT 0,
+                host_id TEXT NOT NULL DEFAULT 'local',
                 PRIMARY KEY (chat_id, thread_id)
             )
             """
@@ -76,7 +78,19 @@ class SessionStore:
                 title TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 mode TEXT NOT NULL DEFAULT 'project',
-                user_id INTEGER NOT NULL DEFAULT 0
+                user_id INTEGER NOT NULL DEFAULT 0,
+                host_id TEXT NOT NULL DEFAULT 'local'
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_hosts (
+                chat_id INTEGER NOT NULL,
+                thread_id INTEGER NOT NULL,
+                host_id TEXT NOT NULL DEFAULT 'local',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (chat_id, thread_id)
             )
             """
         )
@@ -84,6 +98,8 @@ class SessionStore:
         self._ensure_column("session_history", "mode", "TEXT NOT NULL DEFAULT 'project'")
         self._ensure_column("sessions", "user_id", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("session_history", "user_id", "INTEGER NOT NULL DEFAULT 0")
+        self._ensure_column("sessions", "host_id", "TEXT NOT NULL DEFAULT 'local'")
+        self._ensure_column("session_history", "host_id", "TEXT NOT NULL DEFAULT 'local'")
         self._ensure_column("sessions", "pinned_msg_id", "INTEGER")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_session_history_updated "
@@ -132,6 +148,31 @@ class SessionStore:
         self._conn.execute(
             "UPDATE sessions SET pinned_msg_id = ? WHERE chat_id = ? AND thread_id = ?",
             (msg_id, chat_id, thread_id),
+        )
+        self._conn.commit()
+
+    def get_chat_host(self, chat_id: int, thread_id: int) -> str | None:
+        """Return persisted default execution host_id for (chat_id, thread_id), if set."""
+        row = self._conn.execute(
+            "SELECT host_id FROM chat_hosts WHERE chat_id = ? AND thread_id = ?",
+            (chat_id, thread_id),
+        ).fetchone()
+        if row is None or not row[0]:
+            return None
+        return str(row[0])
+
+    def set_chat_host(self, chat_id: int, thread_id: int, host_id: str) -> None:
+        """Persist default execution host_id for new sessions in (chat_id, thread_id)."""
+        now = datetime.now(UTC).isoformat()
+        self._conn.execute(
+            """
+            INSERT INTO chat_hosts (chat_id, thread_id, host_id, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(chat_id, thread_id) DO UPDATE SET
+                host_id = excluded.host_id,
+                updated_at = excluded.updated_at
+            """,
+            (chat_id, thread_id, host_id, now),
         )
         self._conn.commit()
 
@@ -206,9 +247,11 @@ class SessionStore:
         title: str = "",
         mode: str = "project",
         user_id: int = 0,
+        host_id: str = "local",
     ) -> SessionRecord:
         now = datetime.now(UTC).isoformat()
         dirs_json = json.dumps(list(extra_dirs))
+        eff_host = host_id or "local"
         params = (
             chat_id,
             thread_id,
@@ -221,10 +264,11 @@ class SessionStore:
             now,
             mode,
             user_id,
+            eff_host,
         )
         self._conn.execute(
             f"""
-            INSERT INTO sessions ({_SELECT_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO sessions ({_SELECT_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(chat_id, thread_id) DO UPDATE SET
                 session_id = excluded.session_id,
                 cwd = excluded.cwd,
@@ -242,13 +286,14 @@ class SessionStore:
                     WHEN excluded.user_id != 0 THEN excluded.user_id
                     WHEN excluded.session_id = sessions.session_id THEN sessions.user_id
                     ELSE 0
-                END
+                END,
+                host_id = excluded.host_id
             """,
             params,
         )
         self._conn.execute(
             f"""
-            INSERT INTO session_history ({_SELECT_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO session_history ({_SELECT_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(session_id) DO UPDATE SET
                 chat_id = excluded.chat_id,
                 thread_id = excluded.thread_id,
@@ -263,7 +308,8 @@ class SessionStore:
                 mode = excluded.mode,
                 user_id = CASE
                     WHEN excluded.user_id != 0 THEN excluded.user_id ELSE session_history.user_id
-                END
+                END,
+                host_id = excluded.host_id
             """,
             params,
         )
@@ -338,4 +384,5 @@ class SessionStore:
             updated_at=str(row[8]),
             mode=str(row[9]) if len(row) > 9 else "project",
             user_id=int(str(row[10])) if len(row) > 10 else 0,
+            host_id=str(row[11]) if len(row) > 11 and row[11] else "local",
         )

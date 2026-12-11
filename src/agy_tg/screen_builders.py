@@ -159,7 +159,14 @@ async def build_efforts_screen(
     )
 
 
-async def build_quota_screen(ctrl: BridgeController, *, user_id: int | None = None) -> Screen:
+async def build_quota_screen(
+    ctrl: BridgeController,
+    *,
+    user_id: int | None = None,
+    host_id: str | None = None,
+    chat_id: int = 0,
+    thread_id: int = 0,
+) -> Screen:
     loc = ctrl.locale_for(user_id)
     is_guest = ctrl.is_guest_user(user_id)
     try:
@@ -175,16 +182,23 @@ async def build_quota_screen(ctrl: BridgeController, *, user_id: int | None = No
                 user, model_id, rows, ctrl.user_store, tz_name=ctrl.cfg.timezone, locale=loc
             )
             return render_guest_quota_screen(html, locale=loc)
-        rows = await ctrl._fetch_quota_rows()
-        guest_rows = rows
-        if ctrl.scheduler.guest_enabled:
-            try:
-                guest_rows = await ctrl.fetch_guest_quota_rows()
-            except Exception:
-                guest_rows = rows
-        summary = summarize_guest_usage(
-            ctrl.user_store, guest_rows, default_model=ctrl.cfg.guest_default_model
+        eff_host = (
+            host_id
+            if host_id is not None
+            else (ctrl.chat_host_id(chat_id, thread_id, user_id=user_id) if chat_id else "local")
         )
+        rows = await ctrl._fetch_quota_rows(host_id=eff_host)
+        summary = None
+        if eff_host == "local":
+            guest_rows = rows
+            if ctrl.scheduler.guest_enabled:
+                try:
+                    guest_rows = await ctrl.fetch_guest_quota_rows()
+                except Exception:
+                    guest_rows = rows
+            summary = summarize_guest_usage(
+                ctrl.user_store, guest_rows, default_model=ctrl.cfg.guest_default_model
+            )
         return render_quota_screen(
             rows, guest_summary=summary, tz_name=ctrl.cfg.timezone, locale=loc
         )

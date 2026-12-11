@@ -73,6 +73,8 @@ class AcpClient:
         command: tuple[str, ...] | None = None,
         permission_handler: PermissionHandler | None = None,
         on_restart: RestartHook | None = None,
+        check_binary_stale: bool = True,
+        start_timeout: float = 30.0,
     ) -> None:
         self._agy_bin = agy_bin
         self._command = command or (
@@ -83,6 +85,8 @@ class AcpClient:
         )
         self._permission_handler = permission_handler
         self._on_restart = on_restart
+        self._check_binary_stale = check_binary_stale
+        self._start_timeout = max(5.0, start_timeout)
         self._extra_env: dict[str, str] = {}
         self._proc: asyncio.subprocess.Process | None = None
         self._binary_identity: tuple[int, int] | None = None
@@ -105,7 +109,7 @@ class AcpClient:
 
     def is_binary_stale(self) -> bool:
         """Return True when the running ACP subprocess points to a replaced or deleted binary."""
-        if not self.is_running:
+        if not self._check_binary_stale or not self.is_running:
             return False
         if self._binary_identity is not None:
             current = _binary_identity(self._agy_bin)
@@ -144,7 +148,9 @@ class AcpClient:
             home = os.path.expanduser("~")
             env["PATH"] = f"{home}/.local/bin:{home}/.local/share/mise/shims:" + env.get("PATH", "")
             env.update(self._extra_env)
-            self._binary_identity = _binary_identity(self._agy_bin)
+            self._binary_identity = (
+                _binary_identity(self._agy_bin) if self._check_binary_stale else None
+            )
             self._proc = await asyncio.create_subprocess_exec(
                 *self._command,
                 stdin=asyncio.subprocess.PIPE,
@@ -163,7 +169,7 @@ class AcpClient:
                         "clientCapabilities": {},
                         "clientInfo": {"name": "agy-tg", "version": __version__},
                     },
-                    timeout=30.0,
+                    timeout=self._start_timeout,
                 )
             except BaseException:
                 await self._stop_unlocked()

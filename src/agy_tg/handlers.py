@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,8 @@ from agy_tg.callbacks import dispatch_callback
 from agy_tg.commands import discover_projects
 from agy_tg.config import Settings
 from agy_tg.guest_runner import submit_guest_prompt
+from agy_tg.host_registry import HostBackend, HostRegistry, TransportFactory
+from agy_tg.host_types import LOCAL_HOST_ID
 from agy_tg.i18n import normalize_locale, t
 from agy_tg.oauth_flow import OAuthLoginManager
 from agy_tg.owner_runner import submit_owner_prompt
@@ -60,6 +62,8 @@ class BridgeController:
         guest_quota_fetcher: Callable[[], Awaitable[list[QuotaRow]]] | None = None,
         oauth: OAuthLoginManager | None = None,
         voice: VoiceTranscriber | None = None,
+        hosts: HostRegistry | None = None,
+        ssh_transport_factory: TransportFactory | None = None,
     ) -> None:
         self.cfg, self.tg, self.acp, self.guest_acp = settings, client, acp, guest_acp
         self.store, self._policy = store, policy
@@ -81,16 +85,27 @@ class BridgeController:
         )
         self.quota_guard = QuotaOverlapGuard()
         self._quota_fetcher, self._guest_quota_fetcher = quota_fetcher, guest_quota_fetcher
-        self._active_turns: dict[tuple[int, int], asyncio.Task[None]] = {}
-        self._active_turn_sessions: dict[tuple[int, int], str] = {}
+        self._active_turns: dict[tuple[int, int, str], asyncio.Task[None]] = {}
+        self._active_turn_sessions: dict[tuple[int, int, str], str] = {}
+        self._active_turn_hosts: dict[tuple[int, int, str], str] = {}
         self._bg_tasks: set[asyncio.Task[None]] = set()
         self._active_voice: set[tuple[int, int]] = set()
-        self.worker_pool = WorkerPool(acp, max_live_workers=settings.max_live_workers)
+        local_pool = WorkerPool(acp, max_live_workers=settings.max_live_workers)
+        self.hosts = (
+            hosts
+            if hosts is not None
+            else HostRegistry.from_settings(
+                settings,
+                local_acp=acp,
+                local_pool=local_pool,
+                ssh_transport_factory=ssh_transport_factory,
+            )
+        )
         self.guest_pool = (
             WorkerPool(guest_acp, max_live_workers=1) if guest_acp is not None else None
         )
         self.scheduler = SlotScheduler(
-            admin_pool=self.worker_pool,
+            admin_pool=self.hosts.local.pool,
             guest_acp=guest_acp,
             guest_pool=self.guest_pool,
             max_total_workers=settings.max_total_workers,
@@ -102,24 +117,89 @@ class BridgeController:
             tuple[int, int], tuple[str, list[Any], dict[str, Any] | None]
         ] = {}
         self.active_questions: dict[tuple[int, int], QuestionSession] = {}
-        self.original_batches: dict[str, tuple[int, list[Path]]] = {}
+        self.original_batches: dict[str, tuple[int, str, list[str]]] = {}
         self._batch_seq = 0
 
-    def register_original_batch(self, paths: list[Path], *, user_id: int = 0) -> str:
+    @property
+    def worker_pool(self) -> WorkerPool:
+        return self.hosts.local.pool
+
+    @worker_pool.setter
+    def worker_pool(self, pool: WorkerPool) -> None:
+        self.hosts.local.pool = pool
+
+    def register_original_batch(
+        self,
+        paths: Sequence[Path | str],
+        *,
+        user_id: int = 0,
+        host_id: str = LOCAL_HOST_ID,
+    ) -> str:
         self._batch_seq += 1
         key = str(self._batch_seq)
-        self.original_batches[key] = (user_id, list(paths))
+        self.original_batches[key] = (user_id, host_id, [str(p) for p in paths])
         while len(self.original_batches) > 30:
             self.original_batches.pop(next(iter(self.original_batches)), None)
         return CB_ART.encode("orig", key)
 
-    def get_original_batch(self, key: str, *, user_id: int | None = None) -> list[Path] | None:
+    def get_original_batch_meta(
+        self, key: str, *, user_id: int | None = None
+    ) -> tuple[str, list[str]] | None:
         if (entry := self.original_batches.get(key)) is None:
             return None
-        owner_uid, paths = entry
+        owner_uid, host_id, paths = entry
         if user_id is not None and not self.auth.is_owner(user_id) and owner_uid != user_id:
             return None
-        return paths
+        return (host_id, paths)
+
+    def get_original_batch(self, key: str, *, user_id: int | None = None) -> list[Path] | None:
+        meta = self.get_original_batch_meta(key, user_id=user_id)
+        return [Path(p) for p in meta[1]] if meta is not None else None
+
+    def chat_host_id(self, chat_id: int, thread_id: int, *, user_id: int | None = None) -> str:
+        """Return effective default host_id for a chat/topic (guests are always local)."""
+        if self.is_guest_user(user_id):
+            return LOCAL_HOST_ID
+        saved = self.store.get_chat_host(chat_id, thread_id)
+        if saved and self.hosts.get(saved) is not None:
+            return saved
+        rec = self.store.get(chat_id, thread_id)
+        if rec is not None and self.hosts.get(rec.host_id) is not None:
+            return rec.host_id
+        return LOCAL_HOST_ID
+
+    def set_chat_host_id(self, chat_id: int, thread_id: int, host_id: str) -> HostBackend:
+        """Persist default execution host_id for new sessions in (chat_id, thread_id)."""
+        backend = self.hosts.require(host_id)
+        self.store.set_chat_host(chat_id, thread_id, backend.host_id)
+        return backend
+
+    def backend_for_record(
+        self,
+        rec: SessionRecord | None,
+        *,
+        chat_id: int = 0,
+        thread_id: int = 0,
+        user_id: int | None = None,
+    ) -> HostBackend:
+        """Resolve HostBackend for a session or chat default (fail-closed local for guests)."""
+        if self.is_guest_user(user_id):
+            return self.hosts.local
+        if rec is not None:
+            return self.hosts.require(rec.host_id)
+        return self.hosts.require(self.chat_host_id(chat_id, thread_id, user_id=user_id))
+
+    def projects_root_for(self, host_id: str | None) -> Path:
+        """Return projects_root Path for formatting session labels on host_id."""
+        backend = self.hosts.get(host_id) or self.hosts.local
+        return Path(backend.transport.projects_root)
+
+    def host_badge(self, host_id: str | None) -> str:
+        """Return compact host label when multi-host mode is active, else empty string."""
+        if not self.hosts.is_multi_host:
+            return ""
+        backend = self.hosts.get(host_id)
+        return backend.display_label if backend is not None else str(host_id or LOCAL_HOST_ID)
 
     def is_guest_user(self, user_id: int | None) -> bool:
         return user_id is not None and not self.auth.is_owner(user_id)
@@ -159,17 +239,29 @@ class BridgeController:
         return user_dir
 
     def bind_active_turn_session(self, key: tuple[int, int], session_id: str) -> None:
-        self._active_turn_sessions[key] = session_id
+        self._active_turn_sessions[(key[0], key[1], "")] = session_id
 
-    def register_active_turn_task(self, key: tuple[int, int], task: asyncio.Task[None]) -> None:
-        self._active_turns[key] = task
+    def register_active_turn_task(
+        self,
+        key: tuple[int, int],
+        task: asyncio.Task[None],
+        *,
+        session_id: str = "",
+        host_id: str = LOCAL_HOST_ID,
+    ) -> None:
+        tkey = (key[0], key[1], session_id)
+        self._active_turns[tkey] = task
+        self._active_turn_hosts[tkey] = host_id
+        if session_id:
+            self._active_turn_sessions[tkey] = session_id
 
         def _cleanup(done: asyncio.Task[None]) -> None:
             if not done.cancelled() and (exc := done.exception()) is not None:
                 log.warning("active_turn_unhandled_error", error=type(exc).__name__)
-            if self._active_turns.get(key) is task:
-                self._active_turns.pop(key, None)
-                self._active_turn_sessions.pop(key, None)
+            if self._active_turns.get(tkey) is task:
+                self._active_turns.pop(tkey, None)
+                self._active_turn_sessions.pop(tkey, None)
+                self._active_turn_hosts.pop(tkey, None)
             self.scheduler.notify_turn_finished()
 
         task.add_done_callback(_cleanup)
@@ -210,15 +302,28 @@ class BridgeController:
     def touch_loaded_session(self, session_id: str) -> None:
         self.worker_pool.touch(session_id)
 
-    def active_session_ids(self) -> set[str]:
+    def active_session_ids(self, *, host_id: str | None = None) -> set[str]:
         active: set[str] = set()
-        for key, task in self._active_turns.items():
-            if not task.done():
-                if (sid := self._active_turn_sessions.get(key)) is not None:
-                    active.add(sid)
-                elif (rec := self.store.get(key[0], key[1])) is not None:
-                    active.add(rec.session_id)
+        for tkey, task in self._active_turns.items():
+            if task.done():
+                continue
+            if host_id is not None and self._active_turn_hosts.get(tkey, LOCAL_HOST_ID) != host_id:
+                continue
+            if tkey[2]:
+                active.add(tkey[2])
+            elif (sid := self._active_turn_sessions.get(tkey)) is not None:
+                active.add(sid)
+            elif (rec := self.store.get(tkey[0], tkey[1])) is not None:
+                active.add(rec.session_id)
         return active
+
+    def active_turn_count(self, host_id: str) -> int:
+        """Return count of currently running turns on host_id."""
+        return sum(
+            1
+            for tkey, task in self._active_turns.items()
+            if not task.done() and self._active_turn_hosts.get(tkey, LOCAL_HOST_ID) == host_id
+        )
 
     def _is_session_bound_elsewhere(self, session_id: str, exclude: tuple[int, int]) -> bool:
         return self.store.is_session_bound_elsewhere(
@@ -226,22 +331,44 @@ class BridgeController:
         )
 
     async def reap_idle_workers(self) -> int:
-        active = self.active_session_ids()
-        evicted = await self.worker_pool.reap_idle(
-            active_ids=active, idle_ttl_sec=self.cfg.worker_idle_ttl_sec
-        )
+        evicted = 0
+        for backend in self.hosts.all_hosts():
+            host_active = self.active_session_ids(host_id=backend.host_id)
+            evicted += await backend.pool.reap_idle(
+                active_ids=host_active, idle_ttl_sec=self.cfg.worker_idle_ttl_sec
+            )
+        local_active = self.active_session_ids(host_id=LOCAL_HOST_ID)
         if self.guest_pool is not None:
             evicted += await self.guest_pool.reap_idle(
-                active_ids=active, idle_ttl_sec=self.cfg.worker_idle_ttl_sec
+                active_ids=local_active, idle_ttl_sec=self.cfg.worker_idle_ttl_sec
             )
-        await self.scheduler.maybe_shutdown_idle_guest(active_ids=active)
+        await self.scheduler.maybe_shutdown_idle_guest(active_ids=local_active)
         await self.oauth.cleanup_expired()
         self.voice.maybe_unload_idle()
         return evicted
 
-    def is_turn_active(self, chat_id: int, thread_id: int) -> bool:
-        task = self._active_turns.get((chat_id, thread_id))
-        return task is not None and not task.done()
+    def _find_active_turn_key(
+        self, chat_id: int, thread_id: int, *, session_id: str | None = None
+    ) -> tuple[int, int, str] | None:
+        if session_id is not None:
+            cand = (chat_id, thread_id, session_id)
+            task = self._active_turns.get(cand)
+            return cand if task is not None and not task.done() else None
+        rec = self.store.get(chat_id, thread_id)
+        candidates: list[tuple[int, int, str]] = []
+        if rec is not None:
+            candidates.append((chat_id, thread_id, rec.session_id))
+        candidates.append((chat_id, thread_id, ""))
+        for cand in candidates:
+            task = self._active_turns.get(cand)
+            if task is not None and not task.done():
+                return cand
+        return None
+
+    def is_turn_active(
+        self, chat_id: int, thread_id: int, *, session_id: str | None = None
+    ) -> bool:
+        return self._find_active_turn_key(chat_id, thread_id, session_id=session_id) is not None
 
     def get_or_create_draft(self, chat_id: int, thread_id: int) -> ProjectDraft:
         return self.drafts.setdefault((chat_id, thread_id), ProjectDraft())
@@ -252,7 +379,28 @@ class BridgeController:
 
     def refresh_projects(self) -> list[str]:
         self.project_index = discover_projects(self.cfg.projects_root)
+        self.hosts.local.project_cache = list(self.project_index)
         return self.project_index
+
+    async def refresh_projects_for_host(self, host_id: str) -> tuple[list[str], bool]:
+        """Fetch project list for host_id; fall back to cached list if remote host is offline."""
+        backend = self.hosts.require(host_id)
+        try:
+            projects = await backend.transport.list_projects()
+        except Exception as exc:
+            backend.mark_offline(str(exc))
+            return (list(backend.project_cache), False)
+        backend.project_cache = list(projects)
+        backend.mark_online()
+        if backend.is_local:
+            self.project_index = list(projects)
+        return (projects, True)
+
+    def cached_projects_for_host(self, host_id: str) -> list[str]:
+        backend = self.hosts.require(host_id)
+        if backend.is_local and not backend.project_cache and self.project_index:
+            return list(self.project_index)
+        return list(backend.project_cache)
 
     def resolve_dir(self, raw: str, *, create_if_new: bool = False) -> Path:
         cand = Path(raw).expanduser()
@@ -299,18 +447,30 @@ class BridgeController:
     ) -> Screen:
         return await screen_builders.build_efforts_screen(self, chat_id, thread_id, user_id=user_id)
 
-    async def _fetch_quota_rows(self) -> list[QuotaRow]:
-        if self._quota_fetcher is not None:
+    async def _fetch_quota_rows(self, *, host_id: str = LOCAL_HOST_ID) -> list[QuotaRow]:
+        if host_id == LOCAL_HOST_ID and self._quota_fetcher is not None:
             return await self._quota_fetcher()
-        return await fetch_quota(self.cfg.agy_bin)
+        backend = self.hosts.require(host_id)
+        if backend.is_local:
+            return await fetch_quota(self.cfg.agy_bin)
+        return await backend.transport.fetch_quota()
 
     async def fetch_guest_quota_rows(self) -> list[QuotaRow]:
         if self._guest_quota_fetcher is not None:
             return await self._guest_quota_fetcher()
-        return await self._fetch_quota_rows()
+        return await self._fetch_quota_rows(host_id=LOCAL_HOST_ID)
 
-    async def build_quota_screen(self, *, user_id: int | None = None) -> Screen:
-        return await screen_builders.build_quota_screen(self, user_id=user_id)
+    async def build_quota_screen(
+        self,
+        *,
+        user_id: int | None = None,
+        host_id: str | None = None,
+        chat_id: int = 0,
+        thread_id: int = 0,
+    ) -> Screen:
+        return await screen_builders.build_quota_screen(
+            self, user_id=user_id, host_id=host_id, chat_id=chat_id, thread_id=thread_id
+        )
 
     async def send_screen(self, chat_id: int, thread_id: int, screen: Screen) -> None:
         await send_topic_message(
@@ -442,6 +602,7 @@ class BridgeController:
         title: str | None = None,
         announce: bool = True,
         user_id: int | None = None,
+        host_id: str | None = None,
     ) -> SessionRecord:
         return await session_service.open_new_session(
             self,
@@ -453,13 +614,20 @@ class BridgeController:
             title=title,
             announce=announce,
             user_id=user_id,
+            host_id=host_id,
         )
 
     async def open_chat_session(
-        self, chat_id: int, thread_id: int, *, announce: bool = True, user_id: int | None = None
+        self,
+        chat_id: int,
+        thread_id: int,
+        *,
+        announce: bool = True,
+        user_id: int | None = None,
+        host_id: str | None = None,
     ) -> SessionRecord:
         return await session_service.open_chat_session(
-            self, chat_id, thread_id, announce=announce, user_id=user_id
+            self, chat_id, thread_id, announce=announce, user_id=user_id, host_id=host_id
         )
 
     async def launch_blank_draft(
@@ -485,21 +653,25 @@ class BridgeController:
     async def cancel_turn(
         self, chat_id: int, thread_id: int, *, user_id: int | None = None
     ) -> None:
-        key = (chat_id, thread_id)
         rec = self.store.get(chat_id, thread_id)
         loc = self.locale_for(user_id if user_id is not None else (rec.user_id if rec else None))
-        task = self._active_turns.get(key)
-        if task is None or task.done():
+        tkey = self._find_active_turn_key(chat_id, thread_id)
+        task = self._active_turns.get(tkey) if tkey is not None else None
+        if tkey is None or task is None or task.done():
             await send_topic_message(
                 self.tg, chat_id, t("common.no_active_turn", locale=loc), thread_id=thread_id
             )
             return
-        active_sid = self._active_turn_sessions.get(key)
-        if active_sid is not None:
+        active_sid = tkey[2] or self._active_turn_sessions.get(tkey)
+        if active_sid:
             is_guest = (
                 self.is_guest_user(rec.user_id) if rec is not None else self.is_guest_user(user_id)
             )
-            target = self.guest_acp if self.guest_acp and is_guest else self.acp
+            if self.guest_acp and is_guest:
+                target = self.guest_acp
+            else:
+                turn_host = self._active_turn_hosts.get(tkey, rec.host_id if rec else LOCAL_HOST_ID)
+                target = (self.hosts.get(turn_host) or self.hosts.local).acp
             with contextlib.suppress(Exception):
                 await target.cancel(active_sid)
         else:

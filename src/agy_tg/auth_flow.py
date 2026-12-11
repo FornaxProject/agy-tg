@@ -101,9 +101,10 @@ async def notify_auth_error(ctrl: BridgeController, profile: str) -> None:
 async def revoke_user_access(ctrl: BridgeController, target_uid: int) -> None:
     """Ban user, cancel any active turn, and evict all their live ACP workers."""
     ctrl.user_store.set_role(target_uid, "banned")
-    key = (target_uid, 0)
-    if (task := ctrl._active_turns.get(key)) is not None and not task.done():
-        if (sid := ctrl._active_turn_sessions.get(key)) is not None:
+    for tkey, task in list(ctrl._active_turns.items()):
+        if tkey[0] != target_uid or task.done():
+            continue
+        if (sid := tkey[2] or ctrl._active_turn_sessions.get(tkey)) is not None:
             cancel_acp = ctrl.guest_acp if ctrl.guest_acp is not None else ctrl.acp
             with contextlib.suppress(Exception):
                 await cancel_acp.cancel(sid)
