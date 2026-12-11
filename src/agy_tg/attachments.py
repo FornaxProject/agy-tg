@@ -170,8 +170,43 @@ def extract_file_refs(markdown: str) -> list[Path]:
     return out
 
 
-def _guess_mime(path: Path) -> str:
-    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+def _guess_mime(path: Path | str) -> str:
+    name = path.name if isinstance(path, Path) else path
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+async def send_bytes_to_telegram(
+    client: TelegramClient,
+    chat_id: int,
+    filename: str,
+    data: bytes,
+    *,
+    thread_id: int = 0,
+    as_photo: bool = False,
+    caption: str = "",
+    reply_markup: dict[str, Any] | None = None,
+) -> int | None:
+    """Upload raw file bytes to Telegram as photo or document."""
+    limit = MAX_PHOTO_BYTES if as_photo else MAX_DOC_BYTES
+    size = len(data)
+    if size <= 0 or size > limit:
+        log.warning("attachment_size_skipped", path=filename, size=size, as_photo=as_photo)
+        return None
+    form: dict[str, str] = {"chat_id": str(chat_id)}
+    if thread_id > 0:
+        form["message_thread_id"] = str(thread_id)
+    if caption:
+        form["caption"] = caption[:1024]
+    if reply_markup is not None:
+        form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+
+    method = "sendPhoto" if as_photo else "sendDocument"
+    field = "photo" if as_photo else "document"
+    res = await client.upload_file(method, form, {field: (filename, data, _guess_mime(filename))})
+    log.info("attachment_sent", method=method, filename=filename, size=size)
+    if isinstance(res, dict) and isinstance(res.get("message_id"), int):
+        return int(res["message_id"])
+    return None
 
 
 async def send_file_to_telegram(
@@ -191,47 +226,29 @@ async def send_file_to_telegram(
     except (OSError, ValueError):
         log.warning("attachment_read_skipped", path=path.name, as_photo=as_photo)
         return None
-    size = len(data)
-    if size <= 0:
-        log.warning("attachment_size_skipped", path=path.name, size=size, as_photo=as_photo)
-        return None
-    form: dict[str, str] = {"chat_id": str(chat_id)}
-    if thread_id > 0:
-        form["message_thread_id"] = str(thread_id)
-    if caption:
-        form["caption"] = caption[:1024]
-    if reply_markup is not None:
-        form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
-
-    method = "sendPhoto" if as_photo else "sendDocument"
-    field = "photo" if as_photo else "document"
-    res = await client.upload_file(method, form, {field: (path.name, data, _guess_mime(path))})
-    log.info("attachment_sent", method=method, filename=path.name, size=size)
-    if isinstance(res, dict) and isinstance(res.get("message_id"), int):
-        return int(res["message_id"])
-    return None
+    return await send_bytes_to_telegram(
+        client,
+        chat_id,
+        path.name,
+        data,
+        thread_id=thread_id,
+        as_photo=as_photo,
+        caption=caption,
+        reply_markup=reply_markup,
+    )
 
 
-async def send_photo_batch(
+async def send_photo_bytes_batch(
     client: TelegramClient,
     chat_id: int,
-    photos: list[Path],
+    photos: list[tuple[str, bytes]],
     *,
     thread_id: int = 0,
     originals_cb: str | None = None,
     locale: str = "en",
 ) -> int:
-    """Send 1..10 images as Telegram photo(s) with an optional Originals button."""
-    valid: list[Path] = []
-    for p in photos[:10]:
-        try:
-            if p.is_symlink():
-                continue
-            size = p.stat().st_size
-        except OSError:
-            continue
-        if 0 < size <= MAX_PHOTO_BYTES:
-            valid.append(p)
+    """Send 1..10 in-memory images as Telegram photo(s) with an optional Originals button."""
+    valid = [(name, raw) for name, raw in photos[:10] if 0 < len(raw) <= MAX_PHOTO_BYTES]
     if not valid:
         return 0
     btn_label = (
@@ -247,36 +264,25 @@ async def send_photo_batch(
         else None
     )
     if len(valid) == 1:
-        mid = await send_file_to_telegram(
+        name, raw = valid[0]
+        mid = await send_bytes_to_telegram(
             client,
             chat_id,
-            valid[0],
+            name,
+            raw,
             thread_id=thread_id,
             as_photo=True,
-            caption=valid[0].name,
+            caption=name,
             reply_markup=kb,
         )
         return 1 if mid is not None else 0
 
     media_items: list[dict[str, str]] = []
     files: dict[str, tuple[str, bytes, str]] = {}
-    for idx, photo in enumerate(valid):
-        try:
-            raw_bytes = await asyncio.to_thread(
-                read_file_nofollow, photo, max_bytes=MAX_PHOTO_BYTES
-            )
-        except (OSError, ValueError):
-            log.warning("attachment_batch_read_skipped", path=photo.name)
-            continue
-        if not raw_bytes:
-            continue
+    for idx, (name, raw_bytes) in enumerate(valid):
         attach_key = f"f{idx}"
-        media_items.append(
-            {"type": "photo", "media": f"attach://{attach_key}", "caption": photo.name}
-        )
-        files[attach_key] = (photo.name, raw_bytes, _guess_mime(photo))
-    if not media_items:
-        return 0
+        media_items.append({"type": "photo", "media": f"attach://{attach_key}", "caption": name})
+        files[attach_key] = (name, raw_bytes, _guess_mime(name))
     form: dict[str, str] = {
         "chat_id": str(chat_id),
         "media": json.dumps(media_items, ensure_ascii=False),
@@ -288,9 +294,9 @@ async def send_photo_batch(
         log.info("attachment_media_group_sent", count=len(valid))
     except TelegramApiError:
         log.warning("media_group_fallback_single", count=len(valid))
-        for photo in valid:
-            await send_file_to_telegram(
-                client, chat_id, photo, thread_id=thread_id, as_photo=True, caption=photo.name
+        for name, raw_bytes in valid:
+            await send_bytes_to_telegram(
+                client, chat_id, name, raw_bytes, thread_id=thread_id, as_photo=True, caption=name
             )
     if kb is not None:
         payload: dict[str, Any] = {
@@ -303,3 +309,36 @@ async def send_photo_batch(
             payload["message_thread_id"] = thread_id
         await client.call_method("sendMessage", payload)
     return len(valid)
+
+
+async def send_photo_batch(
+    client: TelegramClient,
+    chat_id: int,
+    photos: list[Path],
+    *,
+    thread_id: int = 0,
+    originals_cb: str | None = None,
+    locale: str = "en",
+) -> int:
+    """Send 1..10 local images as Telegram photo(s) with an optional Originals button."""
+    loaded: list[tuple[str, bytes]] = []
+    for photo in photos[:10]:
+        try:
+            if photo.is_symlink():
+                continue
+            raw_bytes = await asyncio.to_thread(
+                read_file_nofollow, photo, max_bytes=MAX_PHOTO_BYTES
+            )
+        except (OSError, ValueError):
+            log.warning("attachment_batch_read_skipped", path=photo.name)
+            continue
+        if raw_bytes:
+            loaded.append((photo.name, raw_bytes))
+    return await send_photo_bytes_batch(
+        client,
+        chat_id,
+        loaded,
+        thread_id=thread_id,
+        originals_cb=originals_cb,
+        locale=locale,
+    )

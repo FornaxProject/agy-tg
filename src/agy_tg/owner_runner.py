@@ -55,15 +55,33 @@ async def submit_owner_prompt(
         )
         return
     backend = ctrl.hosts.require(rec.host_id)
-    blocks = await build_prompt_blocks(
-        client=ctrl.tg,
-        settings=ctrl.cfg,
-        text=text,
-        photos=photos,
-        document=document,
-        upload_dir=ctrl.cfg.brain_root / rec.session_id / ".user_uploaded",
-        locale=loc,
+    upload_fn = (
+        None
+        if backend.is_local
+        else (lambda name, data: backend.transport.upload_file(rec.session_id, name, data))
     )
+    try:
+        blocks = await build_prompt_blocks(
+            client=ctrl.tg,
+            settings=ctrl.cfg,
+            text=text,
+            photos=photos,
+            document=document,
+            upload_dir=ctrl.cfg.brain_root / rec.session_id / ".user_uploaded",
+            upload_fn=upload_fn,
+            locale=loc,
+        )
+    except Exception as exc:
+        if not backend.is_local:
+            backend.mark_offline(str(exc))
+        await send_topic_message(
+            ctrl.tg,
+            chat_id,
+            f"❌ <b>{t('common.session_error_title', locale=loc)}</b>\n"
+            f"<code>{escape_html(scrub_sensitive_text(str(exc))[:300])}</code>",
+            thread_id=thread_id,
+        )
+        return
     key = (chat_id, thread_id)
     backend.pool.touch_if_loaded(rec.session_id)
     if ctrl.is_turn_active(chat_id, thread_id, session_id=rec.session_id):
@@ -106,6 +124,8 @@ async def submit_owner_prompt(
                 on_auth_error=lambda: ctrl.notify_auth_error(
                     "admin" if rec.host_id == LOCAL_HOST_ID else f"admin:{rec.host_id}"
                 ),
+                transport=backend.transport,
+                host_badge=ctrl.host_badge(rec.host_id),
                 locale=loc,
             )
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +20,13 @@ from agy_tg.attachments import (
     extract_file_refs,
     guest_brain_root,
     is_safe_path,
+    send_bytes_to_telegram,
     send_file_to_telegram,
     send_photo_batch,
+    send_photo_bytes_batch,
 )
 from agy_tg.config import Settings
+from agy_tg.host_types import HostTransport, session_allowed_roots
 from agy_tg.i18n import t
 from agy_tg.render import download_telegram_file_bytes, send_topic_message
 from agy_tg.store import SessionRecord
@@ -87,6 +90,7 @@ async def download_incoming_document(
     doc: dict[str, Any],
     dest_dir: Path,
     *,
+    upload_fn: Callable[[str, bytes], Awaitable[str]] | None = None,
     locale: str = "en",
 ) -> tuple[str, bytes | Path, str]:
     """Download an incoming Telegram document as inline image bytes or a saved file."""
@@ -109,6 +113,9 @@ async def download_incoming_document(
         return ("image", raw, mime)
     raw_name = Path(str(doc.get("file_name") or "upload.bin")).name
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", raw_name) or "upload.bin"
+    if upload_fn is not None:
+        saved_path = await upload_fn(safe_name, raw)
+        return ("file", Path(saved_path), mime)
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / safe_name
     if target.exists():
@@ -122,6 +129,126 @@ async def download_incoming_document(
     return ("file", target, mime)
 
 
+async def _deliver_via_transport(
+    *,
+    tg: TelegramClient,
+    transport: HostTransport,
+    chat_id: int,
+    thread_id: int,
+    rec: SessionRecord,
+    final_text: str,
+    created_artifacts: dict[Path, tuple[bool, bool, str]],
+    on_register_originals: Callable[[list[Path]], str] | None,
+    locale: str = "en",
+) -> tuple[int, int, int]:
+    candidates: list[str] = []
+    seen_raw: set[str] = set()
+    for ref in extract_file_refs(final_text):
+        sref = str(ref)
+        if sref not in seen_raw:
+            seen_raw.add(sref)
+            candidates.append(sref)
+    for art_path, (user_facing, _rf, _sum) in created_artifacts.items():
+        if user_facing and str(art_path) not in seen_raw:
+            seen_raw.add(str(art_path))
+            candidates.append(str(art_path))
+    if not candidates:
+        return (0, 0, 0)
+
+    roots = session_allowed_roots(transport, rec)
+    try:
+        safe_files = await transport.filter_safe_files(candidates, roots)
+    except Exception:
+        log.warning("remote_attachment_scan_failed", host_id=transport.host_id)
+        return (0, 0, 0)
+    if not safe_files:
+        return (0, 0, 0)
+
+    images = [sf for sf in safe_files if Path(sf.name).suffix.lower() in IMAGE_EXTS]
+    others = [sf for sf in safe_files if Path(sf.name).suffix.lower() not in IMAGE_EXTS]
+    try:
+        brain_artifacts = await transport.list_artifacts(rec.session_id)
+    except Exception:
+        brain_artifacts = []
+    art_index = {str(item.path): (idx, item) for idx, item in enumerate(brain_artifacts)}
+
+    sent_imgs = 0
+    if images:
+        loaded_imgs: list[tuple[str, bytes]] = []
+        valid_paths: list[Path] = []
+        for sf in images[:10]:
+            try:
+                raw_img = await transport.read_file(
+                    sf.path, allowed_roots=roots, max_bytes=MAX_PHOTO_BYTES
+                )
+            except Exception:
+                log.warning("remote_image_read_skipped", host_id=transport.host_id, path=sf.name)
+                continue
+            if raw_img:
+                loaded_imgs.append((sf.name, raw_img))
+                valid_paths.append(Path(sf.path))
+        if loaded_imgs:
+            orig_cb = (
+                on_register_originals(valid_paths) if on_register_originals is not None else None
+            )
+            sent_imgs = await send_photo_bytes_batch(
+                tg, chat_id, loaded_imgs, thread_id=thread_id, originals_cb=orig_cb, locale=locale
+            )
+
+    norm_created = {str(p): val for p, val in created_artifacts.items()}
+    sent_docs = 0
+    sent_arts = 0
+    for sf in others:
+        art_entry = art_index.get(sf.path)
+        meta_tuple = norm_created.get(sf.path)
+        is_md_artifact = sf.name.lower().endswith(".md") and (
+            art_entry is not None or meta_tuple is not None
+        )
+        if is_md_artifact:
+            idx, info = (
+                art_entry
+                if art_entry is not None
+                else (
+                    0,
+                    ArtifactInfo(
+                        path=Path(sf.path),
+                        name=sf.name,
+                        size=sf.size,
+                        summary=meta_tuple[2] if meta_tuple else "",
+                        user_facing=True,
+                        request_feedback=meta_tuple[1] if meta_tuple else False,
+                    ),
+                )
+            )
+            if meta_tuple is not None and meta_tuple[1] and not info.request_feedback:
+                info = ArtifactInfo(
+                    path=info.path,
+                    name=info.name,
+                    size=info.size,
+                    summary=info.summary or meta_tuple[2],
+                    user_facing=True,
+                    request_feedback=True,
+                    updated_ts=info.updated_ts,
+                )
+            card_html, kb = render_artifact_card(info, idx, locale=locale)
+            await send_topic_message(tg, chat_id, card_html, thread_id=thread_id, reply_markup=kb)
+            sent_arts += 1
+        else:
+            try:
+                raw_doc = await transport.read_file(
+                    sf.path, allowed_roots=roots, max_bytes=MAX_DOC_BYTES
+                )
+            except Exception:
+                log.warning("remote_doc_read_skipped", host_id=transport.host_id, path=sf.name)
+                continue
+            mid = await send_bytes_to_telegram(
+                tg, chat_id, sf.name, raw_doc, thread_id=thread_id, as_photo=False, caption=sf.name
+            )
+            if mid is not None:
+                sent_docs += 1
+    return (sent_imgs, sent_docs, sent_arts)
+
+
 async def deliver_turn_files(
     *,
     tg: TelegramClient,
@@ -132,10 +259,23 @@ async def deliver_turn_files(
     final_text: str,
     created_artifacts: dict[Path, tuple[bool, bool, str]],
     on_register_originals: Callable[[list[Path]], str] | None,
+    transport: HostTransport | None = None,
     is_guest: bool = False,
     locale: str = "en",
 ) -> tuple[int, int, int]:
     """Send referenced images, documents, and UserFacing Markdown artifacts safely."""
+    if transport is not None and not is_guest and not transport.is_local:
+        return await _deliver_via_transport(
+            tg=tg,
+            transport=transport,
+            chat_id=chat_id,
+            thread_id=thread_id,
+            rec=rec,
+            final_text=final_text,
+            created_artifacts=created_artifacts,
+            on_register_originals=on_register_originals,
+            locale=locale,
+        )
     roots = allowed_roots(settings, rec, is_guest=is_guest)
     ordered_paths: list[Path] = []
     seen: set[Path] = set()

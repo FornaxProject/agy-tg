@@ -17,6 +17,7 @@ from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import PromptResult
 from agy_tg.auth import scrub_sensitive_text
 from agy_tg.config import Settings
+from agy_tg.host_types import HostTransport
 from agy_tg.i18n import t
 from agy_tg.oauth_flow import is_auth_error
 from agy_tg.questions import (
@@ -59,6 +60,7 @@ async def build_prompt_blocks(
     photos: list[Any],
     document: dict[str, Any] | None = None,
     upload_dir: Path | None = None,
+    upload_fn: Callable[[str, bytes], Awaitable[str]] | None = None,
     locale: str = "en",
 ) -> list[dict[str, Any]]:
     """Convert Telegram text, optional photo, and optional document into ACP blocks."""
@@ -75,7 +77,7 @@ async def build_prompt_blocks(
     if document is not None:
         target_dir = upload_dir or (settings.scratch_dir / "uploads")
         kind, payload, mime = await download_incoming_document(
-            client, settings, document, target_dir, locale=locale
+            client, settings, document, target_dir, upload_fn=upload_fn, locale=locale
         )
         if kind == "image" and isinstance(payload, bytes):
             blocks.append(
@@ -126,6 +128,8 @@ async def run_agent_turn(
     prompt_timeout: float = 1800.0,
     on_turn_finished: Callable[[PromptResult | None], Awaitable[None]] | None = None,
     on_auth_error: Callable[[], Awaitable[None]] | None = None,
+    transport: HostTransport | None = None,
+    host_badge: str = "",
     is_guest: bool = False,
     locale: str = "en",
 ) -> None:
@@ -140,9 +144,11 @@ async def run_agent_turn(
     created_artifacts: dict[Path, tuple[bool, bool, str]] = {}
     last_edit = started
     stop_cb = CB_STOP.encode(chat_id, thread_id)
+    display_label = f"[{host_badge}] {project_label}" if host_badge else project_label
     log.info(
         "turn_started",
         session_id=rec.session_id,
+        host_id=rec.host_id,
         mode=rec.mode,
         model=rec.model,
         blocks=len(blocks),
@@ -151,7 +157,7 @@ async def run_agent_turn(
         tg,
         chat_id,
         render_status_html(
-            project_label=project_label,
+            project_label=display_label,
             model=rec.model,
             effort=rec.effort,
             elapsed_sec=0.0,
@@ -179,7 +185,7 @@ async def run_agent_turn(
                 chat_id,
                 status_id,
                 render_status_html(
-                    project_label=project_label,
+                    project_label=display_label,
                     model=rec.model,
                     effort=rec.effort,
                     elapsed_sec=now - started,
@@ -240,7 +246,11 @@ async def run_agent_turn(
                 and "ArtifactMetadata" in args
                 and (meta := parse_artifact_meta(args)) is not None
             ):
-                key = meta[0].resolve(strict=False)
+                key = (
+                    meta[0]
+                    if transport is not None and not transport.is_local
+                    else meta[0].resolve(strict=False)
+                )
                 created_artifacts[key] = (meta[1], meta[2], meta[3])
         if (time.monotonic() - last_edit) >= settings.status_edit_interval_sec:
             _schedule_status()
@@ -267,7 +277,12 @@ async def run_agent_turn(
         elapsed = time.monotonic() - started
         if status_id is not None:
             await delete_message_safe(tg, chat_id, status_id)
-        meta_parts = [f"{escape_html(rec.model)} ({escape_html(rec.effort)})", f"{elapsed:.1f}s"]
+        meta_parts: list[str] = []
+        if host_badge:
+            meta_parts.append(f"🖥 {escape_html(host_badge)}")
+        meta_parts.extend(
+            [f"{escape_html(rec.model)} ({escape_html(rec.effort)})", f"{elapsed:.1f}s"]
+        )
         if res.total_tokens:
             cache_info = f" ({res.cached_tokens / 1000:.1f}k cache)" if res.cached_tokens else ""
             meta_parts.append(f"{res.total_tokens / 1000:.1f}k tok{cache_info}")
@@ -319,6 +334,7 @@ async def run_agent_turn(
             final_text=final_text,
             created_artifacts=created_artifacts,
             on_register_originals=on_register_originals,
+            transport=transport,
             is_guest=is_guest,
             locale=locale,
         )
