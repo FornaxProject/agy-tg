@@ -48,4 +48,4 @@ description: Delivery milestones for FornaxProject/agy-tg from initial Telegram 
 - [x] Zero-Trust JSON-over-stdin remote FS helper (`O_NOFOLLOW`, root jail, blocked secret names, bounded timeouts) for remote projects, uploads, artifacts, originals, and blank-project scaffolding
 - [x] Owner-only `/host` switcher, host badges (menu, projects, sessions, pinned card, turn progress & footer), independent per-host `/quota` tabs & watchdog, and EN/RU `i18n` parity
 - [x] Isolated server build & live two-host E2E verification (primary Linux host ↔ remote WSL2 workstation over reverse SSH tunnel) without touching production
-- [ ] Open PR `feat/multi-host-backends` → `main`, back up `state.db`, cut `v1.2.0` release, and enable `~/.config/agy-tg/hosts.toml` in production
+- [x] Agent-First CLI (`agy-tg doctor --json`, `setup-systemd`, `--version`), `hosts.toml` & reverse SSH tunnel templates, EN/RU Multi-Host & Agent-First install guides, auto-attachment allowlist, and `ask_question` lifecycle fix (`v1.2.0`)

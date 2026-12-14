@@ -2,6 +2,19 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.2.0] - 2026-12-14
+
+### Added
+- **Multi-Host Execution Backends (`ADR-0002`):** owner-only `HostRegistry` (`LocalTransport` + `SshTransport`) configured via `~/.config/agy-tg/hosts.toml` (`0600`) or `AGY_TG_HOSTS_JSON`, additive SQLite `host_id` + `chat_hosts` migration, and concurrent background turns across hosts (including same-DM host switching).
+- **Zero-Trust Remote IO:** bounded-timeout SSH transport (`BatchMode=yes`, `StrictHostKeyChecking=yes`, reverse SSH tunnel friendly) and JSON-over-stdin remote FS helper (`O_NOFOLLOW`, root jail, secret-name denylist) for remote projects, uploads, artifacts, originals, and blank-project scaffolding.
+- **Multi-Host Telegram UX & Independent Quotas:** `/host [name]` command, owner-only `CB_HOST` switcher, compact host badges across menu/projects/sessions/pinned cards/turn footers, independent per-host `/quota` tabs & watchdog, and EN/RU `i18n` parity.
+- **Agent-First CLI & Onboarding:** `agy-tg doctor [--json] [--offline]` non-interactive preflight diagnostics, `agy-tg setup-systemd [--install]` unit generator, `agy-tg --version`, `config/hosts.toml.example`, `deploy/systemd/agy-tg-tunnel.service.example`, and bilingual EN/RU guides for Multi-Host and Agent-First installation.
+
+### Fixed
+- **Auto-Attachment Allowlist:** stopped auto-uploading referenced repository source files, CI/config files, and project Markdown docs in `project`/`blank` modes across both local and SSH transports while keeping `UserFacing` artifacts, images, PDFs, and archives automatic.
+- **`ask_question` Lifecycle & Reply Truncation:** tracked active questionnaires by `toolCallId` (ignoring stale `tool_call_update` completion events from the previous turn), preserved response text emitted before `ask_question`, delivered artifacts created alongside questionnaires, and stopped clearing `current_chunks` on UI meta-tools (`update_focus`, `update_steps`).
+- **Hermetic Test Isolation:** isolated `Settings` `env_file` and `AGY_TG_*` variables in `tests/conftest.py` so `pytest` stays deterministic on hosts with live `~/.config/agy-tg/env`.
+
 ## [1.1.0] - 2026-12-09
 
 ### Security
