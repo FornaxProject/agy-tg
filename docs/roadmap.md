@@ -40,4 +40,12 @@ description: Delivery milestones for FornaxProject/agy-tg from initial Telegram 
 - [x] Embedded `tg_kit` (zero private dependencies), dynamic project groups, configurable timezone (`AGY_TG_TIMEZONE`), and `voice_model="small"` default
 - [x] Full `en` / `ru` TOML `i18n` with per-user toggle (`🌐 EN / RU`) and CI parity test gate
 - [x] `AGPL-3.0-only` license, adaptive SVG showcase (`banner-dark/light`, `ui-preview-en/ru`), bilingual `README.md` / `README.ru.md`, and VitePress documentation site (`en` + `ru`)
-- [ ] Export clean orphan history via `oss-pipeline` to `github.com/FornaxProject/agy-tg` + GitHub Actions supply-chain CI/release (`pip-audit`, Cosign, SBOM, SLSA) + `agy-tg-lab` companion
+- [x] Export clean orphan history via `oss-pipeline` to `github.com/FornaxProject/agy-tg` + GitHub Actions supply-chain CI/release (`pip-audit`, Cosign, SBOM, SLSA) + `agy-tg-lab` companion
+
+## Phase 6 — Multi-Host Execution Backends (`v1.2.0`, `ADR-0002`)
+
+- [x] `HostTransport` / `LocalTransport` / `SshTransport` + `HostRegistry`, additive SQLite `host_id` + `chat_hosts` migration, and per-session parallel background turns across hosts (incl. same-DM host switch)
+- [x] Zero-Trust JSON-over-stdin remote FS helper (`O_NOFOLLOW`, root jail, blocked secret names, bounded timeouts) for remote projects, uploads, artifacts, originals, and blank-project scaffolding
+- [x] Owner-only `/host` switcher, host badges (menu, projects, sessions, pinned card, turn progress & footer), independent per-host `/quota` tabs & watchdog, and EN/RU `i18n` parity
+- [x] Isolated server build & live two-host E2E verification (primary Linux host ↔ remote WSL2 workstation over reverse SSH tunnel) without touching production
+- [x] Agent-First CLI (`agy-tg doctor --json`, `setup-systemd`, `--version`), `hosts.toml` & reverse SSH tunnel templates, EN/RU Multi-Host & Agent-First install guides, auto-attachment allowlist, and `ask_question` lifecycle fix (`v1.2.0`)

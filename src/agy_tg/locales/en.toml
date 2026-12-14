@@ -13,6 +13,8 @@ mode_blank = "✨ Mode: <b>Project Incubator</b>"
 chat_label = "💬 Just Chat"
 blank_label = "✨ Project Incubator"
 project_row = "📁 Project: <code>{project}</code>"
+host_row = "🖥 Host: <code>{host}</code>"
+host_btn = "🖥 {host}"
 model_row = "🧠 Model: <code>{model}</code> · <code>{effort}</code>"
 refs_row = "📎 Refs: {refs}"
 status_none = "⚡ Status: ⚪ no active session"
@@ -315,6 +317,7 @@ cmd_artifacts = "Session artifacts & files"
 cmd_model = "Select model"
 cmd_effort = "Reasoning effort"
 cmd_quota = "Quota remaining & reset"
+cmd_host = "Switch execution host"
 cmd_access = "Access, guests & OAuth"
 cmd_cancel = "Stop active turn"
 cmd_close = "Close topic session"
@@ -344,6 +347,7 @@ Mode: <b>Turbo (no sandbox)</b> + strict <b>RULE_ZERO</b> compliance.
 • /artifacts — current session artifacts & files
 • /model · /effort — model & reasoning effort
 • /quota — quota remaining & reset
+• /host <code>[name]</code> — switch execution host & status
 • /access — access control, guests & OAuth
 • /cancel — stop active turn
 • /close — close topic session
@@ -395,3 +399,19 @@ panel_enabled = "🚀 <b>Quick-access bar enabled</b>"
 session_error_title = "Failed to start agent session"
 guest_internal_error = "Action failed. Please try again later."
 cancel = "❌ Cancel"
+
+[hosts]
+title = "🖥 <b>Execution Hosts</b>"
+active_line = "Default for this chat: <code>{host}</code>"
+single_note = "<i>Only the local host is configured. Add remote hosts in ~/.config/agy-tg/hosts.toml.</i>"
+switch_hint = "<i>Switching host applies to new sessions; active turns on other hosts continue running in the background.</i>"
+status_online = "🟢 online"
+status_offline = "🔴 offline"
+workers_stat = "workers {live}/{cap}"
+active_turns_stat = "active {count}"
+toast_selected = "🖥 Host: {host}"
+toast_refreshed = "Host status refreshed"
+toast_not_found = "Host not found"
+offline_projects_banner = "⚠️ <b>Host <code>{host}</code> is offline</b> (cached list)"
+btn_switch_host = "🖥 Host: {host}"
+quota_host_header = "🖥 Host: <b>{host}</b>"

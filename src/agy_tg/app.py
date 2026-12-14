@@ -17,12 +17,13 @@ from agy_tg.config import Settings
 from agy_tg.handlers import BridgeController
 from agy_tg.i18n import normalize_locale, t
 from agy_tg.permission_guard import GuestPermissionGuard
-from agy_tg.quota import QuotaRow, fetch_quota, fetch_quota_cmd, format_quota_html
+from agy_tg.quota import QuotaRow, fetch_quota_cmd, format_quota_html
 from agy_tg.render import send_topic_message
 from agy_tg.store import SessionStore
 from agy_tg.tg_kit.access import AccessPolicy
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.logging import redact_bot_tokens
+from agy_tg.tg_kit.markup import escape_html
 from agy_tg.tg_kit.polling import PollingConfig, run_polling
 from agy_tg.tg_kit.profile import apply_bot_profile, load_bot_profile
 from agy_tg.user_store import UserStore
@@ -76,10 +77,14 @@ async def _sync_identity(cfg: Settings, tg: TelegramClient, *, owner_id: int | N
 
 
 async def _quota_watchdog(
-    cfg: Settings, tg: TelegramClient, auth: AuthManager, stop_event: asyncio.Event
+    cfg: Settings,
+    tg: TelegramClient,
+    auth: AuthManager,
+    controller: BridgeController,
+    stop_event: asyncio.Event,
 ) -> None:
-    """Periodically check model quotas and alert owner once per low-quota window."""
-    alerted: set[tuple[str, str, str]] = set()
+    """Periodically check independent per-host quotas and alert owner once per low window."""
+    alerted: set[tuple[str, str, str, str]] = set()
     while not stop_event.is_set():
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=cfg.quota_check_interval_sec)
@@ -89,34 +94,64 @@ async def _quota_watchdog(
         owner_id = auth.owner_id
         if owner_id is None:
             continue
-        try:
-            rows = await fetch_quota(cfg.agy_bin)
-        except Exception:
-            log.warning("quota_watchdog_fetch_failed")
-            continue
-        active_keys = {(r.group, r.window, r.reset_iso) for r in rows}
-        if len(alerted) > 200:
-            alerted.intersection_update(active_keys)
-        low = [r for r in rows if r.remaining_pct <= cfg.quota_warn_pct]
-        fresh = [r for r in low if (r.group, r.window, r.reset_iso) not in alerted]
-        if fresh:
-            owner_rec = auth.user_store.get_user(owner_id)
-            owner_loc = normalize_locale(
-                owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
-                default=cfg.locale,
+        owner_rec = auth.user_store.get_user(owner_id)
+        owner_loc = normalize_locale(
+            owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
+            default=cfg.locale,
+        )
+        for backend in controller.hosts.all_hosts():
+            if not backend.is_local and not backend.health.online:
+                continue
+            try:
+                rows = await controller._fetch_quota_rows(host_id=backend.host_id)
+            except Exception:
+                log.warning("quota_watchdog_fetch_failed", host_id=backend.host_id)
+                continue
+            if len(alerted) > 400:
+                active_keys = {(backend.host_id, r.group, r.window, r.reset_iso) for r in rows}
+                alerted = {k for k in alerted if k[0] != backend.host_id or k in active_keys}
+            low = [r for r in rows if r.remaining_pct <= cfg.quota_warn_pct]
+            fresh = [
+                r for r in low if (backend.host_id, r.group, r.window, r.reset_iso) not in alerted
+            ]
+            if not fresh:
+                continue
+            host_prefix = (
+                f"🖥 <b>{escape_html(backend.display_label)}</b>\n"
+                if controller.hosts.is_multi_host
+                else ""
             )
             try:
                 await send_topic_message(
                     tg,
                     owner_id,
-                    f"{t('quota.low_alert_title', locale=owner_loc)}\n\n"
+                    f"{host_prefix}{t('quota.low_alert_title', locale=owner_loc)}\n\n"
                     + format_quota_html(rows, tz_name=cfg.timezone, locale=owner_loc),
                 )
             except TelegramApiError as exc:
-                log.warning("quota_watchdog_alert_failed", error=str(exc))
+                log.warning("quota_watchdog_alert_failed", host_id=backend.host_id, error=str(exc))
             else:
                 for r in fresh:
-                    alerted.add((r.group, r.window, r.reset_iso))
+                    alerted.add((backend.host_id, r.group, r.window, r.reset_iso))
+
+
+async def _host_health_loop(
+    cfg: Settings, controller: BridgeController, stop_event: asyncio.Event
+) -> None:
+    """Periodically probe configured remote hosts without blocking local turns."""
+    interval = max(15, cfg.host_health_interval_sec)
+    with contextlib.suppress(Exception):
+        await controller.hosts.check_remote_health()
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            break
+        except TimeoutError:
+            pass
+        try:
+            await controller.hosts.check_remote_health()
+        except Exception:
+            log.exception("host_health_loop_failed")
 
 
 async def _worker_gc_loop(
@@ -231,7 +266,17 @@ async def run() -> None:
             guest_acp=guest_acp,
             guest_quota_fetcher=guest_quota_fetcher,
         )
-        watchdog = asyncio.create_task(_quota_watchdog(cfg, tg, auth, stop_event))
+        log.info(
+            "host_registry_ready",
+            hosts=[b.host_id for b in controller.hosts.all_hosts()],
+            multi_host=controller.hosts.is_multi_host,
+        )
+        watchdog = asyncio.create_task(_quota_watchdog(cfg, tg, auth, controller, stop_event))
+        health_task = (
+            asyncio.create_task(_host_health_loop(cfg, controller, stop_event))
+            if controller.hosts.is_multi_host and cfg.host_health_interval_sec > 0
+            else None
+        )
         gc_task = (
             asyncio.create_task(_worker_gc_loop(cfg, controller, stop_event))
             if cfg.worker_idle_ttl_sec > 0 or cfg.guest_idle_shutdown_sec > 0
@@ -248,11 +293,16 @@ async def run() -> None:
             watchdog.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await watchdog
+            if health_task is not None:
+                health_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await health_task
             if gc_task is not None:
                 gc_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await gc_task
             await controller.shutdown()
+            await controller.hosts.stop_remote_hosts()
             if guest_acp is not None:
                 await guest_acp.stop()
             await acp.stop()
@@ -260,7 +310,9 @@ async def run() -> None:
 
 
 def main() -> None:
-    asyncio.run(run())
+    from agy_tg.cli import run_cli
+
+    raise SystemExit(run_cli())
 
 
 if __name__ == "__main__":

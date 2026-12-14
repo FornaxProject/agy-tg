@@ -8,7 +8,7 @@ import mimetypes
 import os
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 
@@ -23,24 +23,34 @@ from agy_tg.tg_kit.markup import InlineKeyboardBuilder
 log = structlog.get_logger(__name__)
 
 IMAGE_EXTS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
-DOCUMENT_EXTS: frozenset[str] = frozenset(
+DELIVERABLE_DOC_EXTS: frozenset[str] = frozenset(
+    {".pdf", ".zip", ".tar", ".gz", ".tgz", ".docx", ".xlsx", ".pptx"}
+)
+ARTIFACT_TEXT_EXTS: frozenset[str] = frozenset(
+    {".md", ".txt", ".csv", ".json", ".yaml", ".yml", ".html", ".svg"}
+)
+DOCUMENT_EXTS: frozenset[str] = DELIVERABLE_DOC_EXTS | ARTIFACT_TEXT_EXTS
+_REPO_NOISE_PARTS: frozenset[str] = frozenset({".github", ".gitea"})
+_REPO_NOISE_NAMES: frozenset[str] = frozenset(
     {
-        ".pdf",
-        ".md",
-        ".txt",
-        ".csv",
-        ".json",
-        ".yaml",
-        ".yml",
-        ".zip",
-        ".tar",
-        ".gz",
-        ".html",
-        ".svg",
-        ".docx",
-        ".xlsx",
+        "session_state.md",
+        "session_log.md",
+        "sessions_log.md",
+        "roadmap.md",
+        "agents.md",
+        "gemini.md",
+        "claude.md",
+        "readme.md",
+        "readme.ru.md",
+        "changelog.md",
+        "taskfile.yml",
+        "taskfile.yaml",
+        "pyproject.toml",
+        "package.json",
+        "package-lock.json",
     }
 )
+_BRAIN_INTERNAL_DIRS: frozenset[str] = frozenset({".system_generated", "scratch", ".user_uploaded"})
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 MAX_DOC_BYTES = 20 * 1024 * 1024
 
@@ -170,8 +180,73 @@ def extract_file_refs(markdown: str) -> list[Path]:
     return out
 
 
-def _guess_mime(path: Path) -> str:
-    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+def is_auto_attachable_ref(
+    path: Path | str,
+    *,
+    brain_session_dir: Path | str | None,
+    mode: str,
+) -> bool:
+    """Return True when a Markdown-referenced path should be auto-uploaded to Telegram."""
+    p = PurePosixPath(str(path))
+    name_low = p.name.lower()
+    ext = p.suffix.lower()
+    if name_low.startswith(".") or name_low.endswith(".metadata.json"):
+        return False
+    if brain_session_dir is not None:
+        bdir = PurePosixPath(str(brain_session_dir))
+        if p.is_relative_to(bdir):
+            rel = p.relative_to(bdir)
+            if any(part in _BRAIN_INTERNAL_DIRS or part.startswith(".") for part in rel.parts[:-1]):
+                return False
+            return ext in IMAGE_EXTS or ext in DELIVERABLE_DOC_EXTS or ext in ARTIFACT_TEXT_EXTS
+    if ext in IMAGE_EXTS or ext in DELIVERABLE_DOC_EXTS:
+        return True
+    if mode in ("project", "blank"):
+        return False
+    if any(part.lower() in _REPO_NOISE_PARTS for part in p.parts):
+        return False
+    if name_low in _REPO_NOISE_NAMES or name_low.startswith(".goreleaser"):
+        return False
+    return ext in ARTIFACT_TEXT_EXTS
+
+
+def _guess_mime(path: Path | str) -> str:
+    name = path.name if isinstance(path, Path) else path
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+async def send_bytes_to_telegram(
+    client: TelegramClient,
+    chat_id: int,
+    filename: str,
+    data: bytes,
+    *,
+    thread_id: int = 0,
+    as_photo: bool = False,
+    caption: str = "",
+    reply_markup: dict[str, Any] | None = None,
+) -> int | None:
+    """Upload raw file bytes to Telegram as photo or document."""
+    limit = MAX_PHOTO_BYTES if as_photo else MAX_DOC_BYTES
+    size = len(data)
+    if size <= 0 or size > limit:
+        log.warning("attachment_size_skipped", path=filename, size=size, as_photo=as_photo)
+        return None
+    form: dict[str, str] = {"chat_id": str(chat_id)}
+    if thread_id > 0:
+        form["message_thread_id"] = str(thread_id)
+    if caption:
+        form["caption"] = caption[:1024]
+    if reply_markup is not None:
+        form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+
+    method = "sendPhoto" if as_photo else "sendDocument"
+    field = "photo" if as_photo else "document"
+    res = await client.upload_file(method, form, {field: (filename, data, _guess_mime(filename))})
+    log.info("attachment_sent", method=method, filename=filename, size=size)
+    if isinstance(res, dict) and isinstance(res.get("message_id"), int):
+        return int(res["message_id"])
+    return None
 
 
 async def send_file_to_telegram(
@@ -191,47 +266,29 @@ async def send_file_to_telegram(
     except (OSError, ValueError):
         log.warning("attachment_read_skipped", path=path.name, as_photo=as_photo)
         return None
-    size = len(data)
-    if size <= 0:
-        log.warning("attachment_size_skipped", path=path.name, size=size, as_photo=as_photo)
-        return None
-    form: dict[str, str] = {"chat_id": str(chat_id)}
-    if thread_id > 0:
-        form["message_thread_id"] = str(thread_id)
-    if caption:
-        form["caption"] = caption[:1024]
-    if reply_markup is not None:
-        form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
-
-    method = "sendPhoto" if as_photo else "sendDocument"
-    field = "photo" if as_photo else "document"
-    res = await client.upload_file(method, form, {field: (path.name, data, _guess_mime(path))})
-    log.info("attachment_sent", method=method, filename=path.name, size=size)
-    if isinstance(res, dict) and isinstance(res.get("message_id"), int):
-        return int(res["message_id"])
-    return None
+    return await send_bytes_to_telegram(
+        client,
+        chat_id,
+        path.name,
+        data,
+        thread_id=thread_id,
+        as_photo=as_photo,
+        caption=caption,
+        reply_markup=reply_markup,
+    )
 
 
-async def send_photo_batch(
+async def send_photo_bytes_batch(
     client: TelegramClient,
     chat_id: int,
-    photos: list[Path],
+    photos: list[tuple[str, bytes]],
     *,
     thread_id: int = 0,
     originals_cb: str | None = None,
     locale: str = "en",
 ) -> int:
-    """Send 1..10 images as Telegram photo(s) with an optional Originals button."""
-    valid: list[Path] = []
-    for p in photos[:10]:
-        try:
-            if p.is_symlink():
-                continue
-            size = p.stat().st_size
-        except OSError:
-            continue
-        if 0 < size <= MAX_PHOTO_BYTES:
-            valid.append(p)
+    """Send 1..10 in-memory images as Telegram photo(s) with an optional Originals button."""
+    valid = [(name, raw) for name, raw in photos[:10] if 0 < len(raw) <= MAX_PHOTO_BYTES]
     if not valid:
         return 0
     btn_label = (
@@ -247,36 +304,25 @@ async def send_photo_batch(
         else None
     )
     if len(valid) == 1:
-        mid = await send_file_to_telegram(
+        name, raw = valid[0]
+        mid = await send_bytes_to_telegram(
             client,
             chat_id,
-            valid[0],
+            name,
+            raw,
             thread_id=thread_id,
             as_photo=True,
-            caption=valid[0].name,
+            caption=name,
             reply_markup=kb,
         )
         return 1 if mid is not None else 0
 
     media_items: list[dict[str, str]] = []
     files: dict[str, tuple[str, bytes, str]] = {}
-    for idx, photo in enumerate(valid):
-        try:
-            raw_bytes = await asyncio.to_thread(
-                read_file_nofollow, photo, max_bytes=MAX_PHOTO_BYTES
-            )
-        except (OSError, ValueError):
-            log.warning("attachment_batch_read_skipped", path=photo.name)
-            continue
-        if not raw_bytes:
-            continue
+    for idx, (name, raw_bytes) in enumerate(valid):
         attach_key = f"f{idx}"
-        media_items.append(
-            {"type": "photo", "media": f"attach://{attach_key}", "caption": photo.name}
-        )
-        files[attach_key] = (photo.name, raw_bytes, _guess_mime(photo))
-    if not media_items:
-        return 0
+        media_items.append({"type": "photo", "media": f"attach://{attach_key}", "caption": name})
+        files[attach_key] = (name, raw_bytes, _guess_mime(name))
     form: dict[str, str] = {
         "chat_id": str(chat_id),
         "media": json.dumps(media_items, ensure_ascii=False),
@@ -288,9 +334,9 @@ async def send_photo_batch(
         log.info("attachment_media_group_sent", count=len(valid))
     except TelegramApiError:
         log.warning("media_group_fallback_single", count=len(valid))
-        for photo in valid:
-            await send_file_to_telegram(
-                client, chat_id, photo, thread_id=thread_id, as_photo=True, caption=photo.name
+        for name, raw_bytes in valid:
+            await send_bytes_to_telegram(
+                client, chat_id, name, raw_bytes, thread_id=thread_id, as_photo=True, caption=name
             )
     if kb is not None:
         payload: dict[str, Any] = {
@@ -303,3 +349,36 @@ async def send_photo_batch(
             payload["message_thread_id"] = thread_id
         await client.call_method("sendMessage", payload)
     return len(valid)
+
+
+async def send_photo_batch(
+    client: TelegramClient,
+    chat_id: int,
+    photos: list[Path],
+    *,
+    thread_id: int = 0,
+    originals_cb: str | None = None,
+    locale: str = "en",
+) -> int:
+    """Send 1..10 local images as Telegram photo(s) with an optional Originals button."""
+    loaded: list[tuple[str, bytes]] = []
+    for photo in photos[:10]:
+        try:
+            if photo.is_symlink():
+                continue
+            raw_bytes = await asyncio.to_thread(
+                read_file_nofollow, photo, max_bytes=MAX_PHOTO_BYTES
+            )
+        except (OSError, ValueError):
+            log.warning("attachment_batch_read_skipped", path=photo.name)
+            continue
+        if raw_bytes:
+            loaded.append((photo.name, raw_bytes))
+    return await send_photo_bytes_batch(
+        client,
+        chat_id,
+        loaded,
+        thread_id=thread_id,
+        originals_cb=originals_cb,
+        locale=locale,
+    )

@@ -1,0 +1,28 @@
+# Optional reverse SSH tunnel for connecting a NAT/firewall-protected workstation
+# (e.g. laptop or WSL2) as a remote backend for your always-on agy-tg primary host.
+#
+# Install on the REMOTE WORKSTATION (not the primary bridge host):
+#   1. Ensure local sshd is listening on 127.0.0.1:22 on the workstation.
+#   2. Copy this unit to ~/.config/systemd/user/agy-tg-tunnel.service and replace
+#      <primary-bridge-host> with your SSH alias for the primary bridge server.
+#   3. Enable:
+#        systemctl --user daemon-reload
+#        systemctl --user enable --now agy-tg-tunnel.service
+#        loginctl enable-linger "$USER"
+#   4. On the PRIMARY BRIDGE HOST, add an SSH alias in ~/.ssh/config pointing to
+#      HostName 127.0.0.1 / Port 2222 with a pinned host key in ~/.ssh/known_hosts,
+#      then reference that alias in ~/.config/agy-tg/hosts.toml.
+
+[Unit]
+Description=Reverse SSH tunnel to agy-tg primary bridge host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:2222:127.0.0.1:22 <primary-bridge-host>
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

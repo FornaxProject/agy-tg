@@ -33,7 +33,7 @@
 
 ---
 
-**`agy-tg`** is a self-hosted, Zero-Trust Telegram bridge for **Google Antigravity** (`agy acp`), built under the [Fornax Project](https://github.com/FornaxProject) umbrella. Control multiple repositories across Telegram Forum Topics, onboard family or teammates into kernel-isolated Bubblewrap sandboxes with strict 5h/7d quota shares, and talk hands-free via local `faster-whisper` speech-to-text.
+**`agy-tg`** is a self-hosted, Zero-Trust Telegram bridge for **Google Antigravity** (`agy acp`), built under the [Fornax Project](https://github.com/FornaxProject) umbrella. Control multiple repositories across Telegram Forum Topics — locally or across multiple remote Linux/WSL2 hosts over SSH with parallel turns and independent quotas — onboard family or teammates into kernel-isolated Bubblewrap sandboxes with strict 5h/7d quota shares, and talk hands-free via local `faster-whisper` speech-to-text.
 
 ## Quick Start
 
@@ -56,10 +56,15 @@ chmod 0600 ~/.config/agy-tg/env
 $EDITOR ~/.config/agy-tg/env   # set AGY_TG_BOT_TOKEN (and AGY_TG_LOCALE=en|ru)
 ```
 
-### 2. Launch & Claim Ownership (Zero-Config)
+### 2. Preflight Check, `systemd --user` & Zero-Config Owner Claim
 
 ```bash
-uv run agy-tg
+uv run agy-tg doctor               # verify env, agy CLI, Telegram API, and SSH hosts
+uv run agy-tg setup-systemd --install
+systemctl --user daemon-reload
+systemctl --user enable --now agy-tg.service
+loginctl enable-linger "$USER"
+journalctl --user -u agy-tg.service -n 40 --no-pager
 ```
 
 When `AGY_TG_OWNER_ID` is unset on first start, `agy-tg` prints a 10-minute one-time claim link:
@@ -70,15 +75,9 @@ When `AGY_TG_OWNER_ID` is unset on first start, `agy-tg` prints a 10-minute one-
 
 Open the link in Telegram to claim ownership and unlock the Admin panel (`🔐 Access`).
 
-### 3. Run as `systemd --user`
+### Install with an AI Agent (Agent-First)
 
-```bash
-install -d ~/.config/systemd/user
-sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
-systemctl --user daemon-reload
-systemctl --user enable --now agy-tg.service
-journalctl --user -u agy-tg.service -f
-```
+Give your AI coding agent (Antigravity, Claude Code, Codex, Cursor) this repository URL and point it to [docs/how-to/agent-install.md](docs/how-to/agent-install.md). The agent installs dependencies, configures `~/.config/agy-tg/env` (`0600`), verifies everything non-interactively via `uv run agy-tg doctor --json`, installs the `systemd --user` unit, and hands you the one-time Telegram claim link.
 
 ---
 
@@ -88,6 +87,7 @@ journalctl --user -u agy-tg.service -f
 
 - **Button-First Navigation:** persistent Reply bar, in-place editable menus, paginated project/model/effort/session/artifact pickers, one-tap `/plan` · `/fix` · `/audit` buttons, optional pinned topic status cards, and live `🌐 EN / RU` per-user language switching.
 - **Resilient Live Turns:** editable progress card with periodic timer, `[🚫 Stop]` cancel, mid-turn steering, fence-safe Markdown chunking, inbound photos/documents, outbound image galleries with lossless `Originals`, and native `ask_question` interactive buttons.
+- **Multi-Host Execution Backends (`hosts.toml`):** optionally route owner topics to remote Linux/WSL2 workstations over Zero-Trust SSH (`StrictHostKeyChecking=yes`, reverse-tunnel friendly) with `/host` switching, parallel background turns across hosts, and independent per-host `/quota` tabs. See [config/hosts.toml.example](config/hosts.toml.example) and [docs/how-to/multi-host.md](docs/how-to/multi-host.md).
 - **Local Voice-to-Text:** optional `faster-whisper` (`small`, CPU `int8`) transcribes Telegram `voice`/`audio` locally without external APIs and unloads from RAM automatically after 10 minutes idle.
 
 ---
@@ -144,7 +144,7 @@ Verified on cold-start installations across both **x86_64** (Debian 13 VM, 2–4
 ## Design Philosophy & Non-Goals
 
 - **Zero-Trust by default:** fail-closed RBAC, wildcard-free `sudoers`, OS-level user and mount-namespace boundaries, zero plaintext secrets in logs or Git.
-- **Single-host pragmatism:** `systemd --user` + SQLite WAL + zero external brokers (no Redis, no Postgres, no mandatory Docker daemon).
+- **Zero-broker pragmatism:** `systemd --user` + SQLite WAL + optional direct/reverse SSH backends — no Redis, no Postgres, no `sshfs`, and no mandatory Docker daemon.
 - **Non-Goals:** `agy-tg` is intentionally focused on Google Antigravity (`agy acp`) over Telegram. For a multi-agent Go appliance with embedded Web UI, split-egress proxy, and Git workspace sync, see its sister project [**Fornax**](https://github.com/FornaxProject/fornax).
 
 ---

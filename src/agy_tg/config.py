@@ -59,4 +59,9 @@ class Settings(BaseSettings):
     voice_language: str | None = None
     voice_idle_unload_sec: int = 600
     voice_max_bytes: int = 20 * 1024 * 1024
+    hosts_file: Path = Field(
+        default_factory=lambda: Path.home() / ".config" / "agy-tg" / "hosts.toml"
+    )
+    hosts_json: str | None = None
+    host_health_interval_sec: int = 60
     proxy: str | None = None

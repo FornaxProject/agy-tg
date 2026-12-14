@@ -20,6 +20,7 @@ _OWNER_COMMAND_NAMES: tuple[str, ...] = (
     "model",
     "effort",
     "quota",
+    "host",
     "access",
     "cancel",
     "close",

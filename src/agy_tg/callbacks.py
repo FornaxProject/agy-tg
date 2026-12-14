@@ -17,6 +17,7 @@ from agy_tg.blank_callbacks import (
     show_screen,
 )
 from agy_tg.commands import sync_owner_commands
+from agy_tg.host_callbacks import handle_host_callback
 from agy_tg.i18n import t
 from agy_tg.pinned_status import refresh_pinned_status, toggle_pinned_status
 from agy_tg.questions import CB_QUESTION, handle_question_callback
@@ -25,6 +26,7 @@ from agy_tg.tg_kit.client import TelegramApiError
 from agy_tg.tg_kit.markup import escape_html
 from agy_tg.turn_runner import CB_STOP
 from agy_tg.ui_blank import CB_BLANK, CB_UNASSIGNED, render_blank_wizard
+from agy_tg.ui_hosts import CB_HOST
 from agy_tg.ui_menus import (
     CB_EFFORT,
     CB_MODEL,
@@ -101,7 +103,9 @@ async def _handle_nav(
     if action == "proj":
         group = parts[1] if len(parts) > 1 else "all"
         page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
-        text, kb = ctrl.build_projects_screen(group=group, page=page, user_id=actor_uid)
+        text, kb = await ctrl.build_projects_screen_async(
+            chat_id, thread_id, group=group, page=page, user_id=actor_uid
+        )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -115,7 +119,9 @@ async def _handle_nav(
 
     if action == "art":
         page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-        text, kb = ctrl.build_artifacts_screen(chat_id, thread_id, page=page, user_id=actor_uid)
+        text, kb = await ctrl.build_artifacts_screen_async(
+            chat_id, thread_id, page=page, user_id=actor_uid
+        )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -131,7 +137,9 @@ async def _handle_nav(
         return
 
     if action in ("quota", "quota_ref"):
-        text, kb = await ctrl.build_quota_screen(user_id=actor_uid)
+        text, kb = await ctrl.build_quota_screen(
+            user_id=actor_uid, chat_id=chat_id, thread_id=thread_id
+        )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("quota.updated_toast", locale=loc) if action == "quota_ref" else ""
@@ -147,7 +155,7 @@ async def _handle_nav(
                 cb_id, text=t("common.no_active_session_toast", locale=loc)
             )
             return
-        lbl = session_display_label(ctrl.cfg.projects_root, rec, locale=loc)
+        lbl = session_display_label(ctrl.projects_root_for(rec.host_id), rec, locale=loc)
         text, kb = render_close_confirm(lbl, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
@@ -257,6 +265,12 @@ async def dispatch_callback(
             await handle_admin_callback(ctrl, uid, cb_id, chat_id, thread_id, msg_id, parts)
             return
 
+        if (parts := CB_HOST.decode(data)) is not None:
+            await handle_host_callback(
+                ctrl, cb_id, chat_id, thread_id, msg_id, parts, actor_uid=uid
+            )
+            return
+
         if (parts := CB_NAV.decode(data)) is not None:
             await _handle_nav(
                 ctrl, cb_id, chat_id, thread_id, msg_id, parts, actor_uid=uid, is_owner=is_owner
@@ -303,16 +317,20 @@ async def dispatch_callback(
                     cb_id, text=t("common.owner_only", locale=loc), show_alert=True
                 )
                 return
-            projects = ctrl.project_index or ctrl.refresh_projects()
+            active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=uid)
+            projects = ctrl.cached_projects_for_host(active_host)
+            if not projects:
+                projects, _ = await ctrl.refresh_projects_for_host(active_host)
             idx = int(parts[0]) if parts[0].isdigit() else -1
             if 0 <= idx < len(projects):
                 rel = projects[idx]
                 await ctrl.tg.answer_callback_query(
                     cb_id, text=t("callbacks.opening_project", locale=loc, rel=rel)
                 )
-                cwd = ctrl.resolve_dir(rel)
+                backend = ctrl.hosts.require(active_host)
+                cwd = await backend.transport.resolve_dir(rel)
                 await ctrl.open_new_session(
-                    chat_id, thread_id, str(cwd), (), announce=False, user_id=uid
+                    chat_id, thread_id, cwd, (), announce=False, user_id=uid, host_id=active_host
                 )
                 text, kb = ctrl.build_menu_screen(chat_id, thread_id, user_id=uid)
                 await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
@@ -330,11 +348,12 @@ async def dispatch_callback(
                 )
                 return
             idx = int(parts[0]) if parts[0].isdigit() else -1
-            models = await ctrl.get_available_models()
+            rec = await ctrl.ensure_session(chat_id, thread_id, user_id=uid)
+            backend = ctrl.hosts.require(rec.host_id)
+            models = await ctrl.get_available_models(host_id=rec.host_id)
             if 0 <= idx < len(models):
                 choice = models[idx]
-                rec = await ctrl.ensure_session(chat_id, thread_id, user_id=uid)
-                await ctrl.acp.set_model(rec.session_id, choice.id, effort=rec.effort)
+                await backend.acp.set_model(rec.session_id, choice.id, effort=rec.effort)
                 ctrl.store.upsert(
                     chat_id=chat_id,
                     thread_id=thread_id,
@@ -346,6 +365,7 @@ async def dispatch_callback(
                     title=rec.title,
                     mode=rec.mode,
                     user_id=rec.user_id or uid,
+                    host_id=rec.host_id,
                 )
                 text, kb = await ctrl.build_models_screen(chat_id, thread_id, user_id=uid)
                 await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
@@ -366,13 +386,14 @@ async def dispatch_callback(
                 )
                 return
             effort = parts[0]
-            if effort not in ctrl.acp.available_efforts:
+            rec = await ctrl.ensure_session(chat_id, thread_id, user_id=uid)
+            backend = ctrl.hosts.require(rec.host_id)
+            if effort not in backend.acp.available_efforts:
                 await ctrl.tg.answer_callback_query(
                     cb_id, text=t("admin.toast_invalid_request", locale=loc)
                 )
                 return
-            rec = await ctrl.ensure_session(chat_id, thread_id, user_id=uid)
-            await ctrl.acp.set_effort(rec.session_id, rec.model, effort)
+            await backend.acp.set_effort(rec.session_id, rec.model, effort)
             ctrl.store.upsert(
                 chat_id=chat_id,
                 thread_id=thread_id,
@@ -384,6 +405,7 @@ async def dispatch_callback(
                 title=rec.title,
                 mode=rec.mode,
                 user_id=rec.user_id or uid,
+                host_id=rec.host_id,
             )
             text, kb = await ctrl.build_efforts_screen(chat_id, thread_id, user_id=uid)
             await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)

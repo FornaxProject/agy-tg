@@ -33,7 +33,7 @@
 
 ---
 
-**`agy-tg`** — self-hosted Telegram-мост с архитектурой Zero-Trust для **Google Antigravity** (`agy acp`), входящий в экосистему [Fornax Project](https://github.com/FornaxProject). Управляйте проектами по топикам супергрупп, выдавайте гостям доступ в изолированную песочницу Bubblewrap с жёсткими 5h/7d лимитами квот и диктуйте задачи голосом через локальный `faster-whisper`.
+**`agy-tg`** — self-hosted Telegram-мост с архитектурой Zero-Trust для **Google Antigravity** (`agy acp`), входящий в экосистему [Fornax Project](https://github.com/FornaxProject). Управляйте проектами по топикам супергрупп — локально и на удалённых Linux/WSL2-хостах по SSH с параллельными ходами и независимыми квотами, выдавайте гостям доступ в изолированную песочницу Bubblewrap с жёсткими 5h/7d лимитами и диктуйте задачи голосом через локальный `faster-whisper`.
 
 ## Быстрый старт
 
@@ -56,10 +56,15 @@ chmod 0600 ~/.config/agy-tg/env
 $EDITOR ~/.config/agy-tg/env   # укажите AGY_TG_BOT_TOKEN и AGY_TG_LOCALE=ru
 ```
 
-### 2. Запуск и привязка владельца (без ручных ID)
+### 2. Проверка, `systemd --user` и привязка владельца (без ручных ID)
 
 ```bash
-uv run agy-tg
+uv run agy-tg doctor               # проверка env, agy CLI, Telegram API и SSH-хостов
+uv run agy-tg setup-systemd --install
+systemctl --user daemon-reload
+systemctl --user enable --now agy-tg.service
+loginctl enable-linger "$USER"
+journalctl --user -u agy-tg.service -n 40 --no-pager
 ```
 
 Если `AGY_TG_OWNER_ID` не задан при первом запуске, бот выведет одноразовую ссылку (TTL 10 минут):
@@ -70,15 +75,9 @@ uv run agy-tg
 
 Откройте ссылку в Telegram — вы станете владельцем и получите доступ к панели **`🔐 Доступ`**.
 
-### 3. Установка как `systemd --user` сервис
+### Установка через AI-агента (Agent-First)
 
-```bash
-install -d ~/.config/systemd/user
-sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
-systemctl --user daemon-reload
-systemctl --user enable --now agy-tg.service
-journalctl --user -u agy-tg.service -f
-```
+Дайте своему AI-агенту (Antigravity, Claude Code, Codex, Cursor) ссылку на репозиторий и [docs/ru/how-to/agent-install.md](docs/ru/how-to/agent-install.md). Агент сам установит зависимости, подготовит `~/.config/agy-tg/env` (`0600`), прогонит неинтерактивную проверку `uv run agy-tg doctor --json`, поднимет `systemd --user` сервис и передаст вам одноразовую `claim_`-ссылку.
 
 ---
 
@@ -88,6 +87,7 @@ journalctl --user -u agy-tg.service -f
 
 - **Кнопочный интерфейс:** постоянная Reply-панель, редактируемые экраны выбора проектов/моделей/усилия/сессий/артефактов, быстрые кнопки `/plan` · `/fix` · `/audit`, опциональная закреплённая статус-карта топика и мгновенное переключение языка `🌐 EN / RU` на каждого пользователя.
 - **Устойчивые живые ходы:** редактируемая карточка прогресса с таймером, `[🚫 Стоп]`, уточнения на лету, безопасное разбиение Markdown-блоков, приём фото/документов, отправка галерей с кнопкой `📎 Оригиналы` и интерактивные опросы `ask_question`.
+- **Мультихост-бэкенды (`hosts.toml`):** опционально подключайте удалённые Linux/WSL2-станции по Zero-Trust SSH (`StrictHostKeyChecking=yes`, поддержка обратного туннеля) с переключением `/host`, параллельными ходами между хостами и независимыми вкладками квот в `/quota`. См. [config/hosts.toml.example](config/hosts.toml.example) и [docs/ru/how-to/multi-host.md](docs/ru/how-to/multi-host.md).
 - **Локальный голос (STT):** опциональный `faster-whisper` (`small`, CPU `int8`) распознаёт `voice`/`audio` локально без внешних облаков и автоматически выгружается из RAM через 10 минут простоя.
 
 ---
@@ -144,7 +144,7 @@ sudo bash deploy/guest/install-guest.sh "$USER"
 ## Философия и границы проекта
 
 - **Zero-Trust по умолчанию:** fail-closed RBAC, `sudoers` без wildcards, ядерная изоляция пользователя и mount namespace, ноль секретов в логах и Git.
-- **Прагматичность для одного сервера:** `systemd --user` + SQLite WAL без Redis, Postgres и обязательного Docker.
+- **Прагматичность без брокеров:** `systemd --user` + SQLite WAL + опциональные SSH-бэкенды — без Redis, Postgres, `sshfs` и обязательного Docker.
 - **Вне скоупа:** `agy-tg` сфокусирован на Google Antigravity (`agy acp`) в Telegram. Для мульти-агентного Go-комбайна со встроенным Web UI, split-egress прокси и Git-синхронизацией см. родственный проект [**Fornax**](https://github.com/FornaxProject/fornax).
 
 ---

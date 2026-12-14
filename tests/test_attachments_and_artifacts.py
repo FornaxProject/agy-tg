@@ -176,3 +176,119 @@ async def test_deliver_turn_files_sends_media_group_pdf_and_md_card(tmp_path: Pa
     assert "sendDocument" in calls
     assert calls.count("sendMessage") >= 2  # originals button + markdown artifact card
     assert isinstance(ArtifactInfo(path=p1, name="scan.png", size=4), ArtifactInfo)
+
+
+@pytest.mark.asyncio
+async def test_deliver_turn_files_skips_repo_sources_and_configs_in_project_mode(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_settings(tmp_path)
+    repo = cfg.projects_root / "work" / "app"
+    (repo / "src").mkdir(parents=True)
+    (repo / "docs").mkdir(parents=True)
+    (repo / ".gitea" / "workflows").mkdir(parents=True)
+    sdir = cfg.brain_root / "sid-proj"
+    sdir.mkdir(parents=True)
+    cfg.scratch_dir.mkdir(parents=True)
+
+    tsx = repo / "src" / "App.tsx"
+    html_file = repo / "index.html"
+    py_file = repo / "src" / "main.py"
+    state_md = repo / "docs" / "session_state.md"
+    agents_md = repo / "AGENTS.md"
+    ci_yml = repo / ".gitea" / "workflows" / "ci.yml"
+    taskfile = repo / "Taskfile.yml"
+    pdf_out = repo / "report.pdf"
+    plan_md = sdir / "plan.md"
+
+    for f, content in (
+        (tsx, "export const App = () => null;"),
+        (html_file, "<html></html>"),
+        (py_file, "print('hi')"),
+        (state_md, "# Session State"),
+        (agents_md, "# AGENTS"),
+        (ci_yml, "name: ci"),
+        (taskfile, "version: '3'"),
+        (pdf_out, "%PDF-1.4"),
+        (plan_md, "# Plan"),
+    ):
+        f.write_text(content, encoding="utf-8")
+
+    uploaded_docs: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        if method == "sendDocument":
+            uploaded_docs.append(request.content.decode("utf-8", errors="ignore"))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    rec = SessionRecord(
+        chat_id=42,
+        thread_id=0,
+        session_id="sid-proj",
+        cwd=str(repo),
+        extra_dirs=(),
+        model="gemini-4-neon",
+        effort="high",
+        title="work/app",
+        updated_at="2026-12-14T12:00:00+00:00",
+        mode="project",
+    )
+    final_md = (
+        f"Editing [App.tsx](file://{tsx}), [index.html](file://{html_file}), "
+        f"[main.py](file://{py_file}#L1-L5), [session_state.md](file://{state_md}), "
+        f"[AGENTS.md](file://{agents_md}), `{ci_yml}`, `{taskfile}`.\n"
+        f"Deliverables: [report.pdf](file://{pdf_out}) and [plan.md](file://{plan_md})."
+    )
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        imgs, docs, arts = await deliver_turn_files(
+            tg=tg,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=rec,
+            final_text=final_md,
+            created_artifacts={plan_md.resolve(): (True, True, "Release plan")},
+            on_register_originals=None,
+        )
+
+    assert (imgs, docs, arts) == (0, 1, 1)
+    assert len(uploaded_docs) == 1
+    assert "report.pdf" in uploaded_docs[0]
+    for blocked in ("App.tsx", "index.html", "main.py", "session_state.md", "AGENTS.md", "ci.yml"):
+        assert blocked not in uploaded_docs[0]
+
+
+@pytest.mark.asyncio
+async def test_deliver_turn_files_allows_generated_csv_in_chat_mode(tmp_path: Path) -> None:
+    cfg = _make_settings(tmp_path)
+    cfg.scratch_dir.mkdir(parents=True)
+    csv_file = cfg.scratch_dir / "summary.csv"
+    csv_file.write_text("a,b\n1,2\n", encoding="utf-8")
+
+    methods: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        methods.append(request.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        imgs, docs, arts = await deliver_turn_files(
+            tg=tg,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_make_record(cfg.scratch_dir),
+            final_text=f"Here is your CSV: [summary.csv](file://{csv_file})",
+            created_artifacts={},
+            on_register_originals=None,
+        )
+
+    assert (imgs, docs, arts) == (0, 1, 0)
+    assert "sendDocument" in methods

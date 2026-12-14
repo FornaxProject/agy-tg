@@ -38,24 +38,32 @@ AGY_TG_TIMEZONE=Europe/Moscow
 
 Оставьте `AGY_TG_OWNER_ID` пустым для автоматической привязки владельца по одноразовой ссылке.
 
-## 3. Первый запуск и привязка владельца
+## 3. Предстартовая проверка (`agy-tg doctor`)
+
+Проверьте права `0600`, локальный `agy`, доступность Telegram API и удалённые SSH-хосты до запуска моста:
 
 ```bash
-uv run agy-tg
+uv run agy-tg doctor
+# JSON-вывод для скриптов и AI-агентов:
+# uv run agy-tg doctor --json
 ```
 
-Откройте выведенную ссылку (`TTL 10m`) в Telegram:
+## 4. Запуск через `systemd --user` и привязка владельца
+
+Сгенерируйте и установите `~/.config/systemd/user/agy-tg.service` для текущего каталога, включите `linger` (чтобы сервис не останавливался после выхода из SSH) и считайте одноразовую ссылку владельца:
+
+```bash
+uv run agy-tg setup-systemd --install
+systemctl --user daemon-reload
+systemctl --user enable --now agy-tg.service
+loginctl enable-linger "$USER"
+journalctl --user -u agy-tg.service -n 40 --no-pager
+```
+
+Откройте выведенную одноразовую ссылку (`TTL 10m`) в Telegram (либо запустите `uv run agy-tg` интерактивно):
 
 ```text
 [agy-tg] FIRST-RUN OWNER CLAIM (TTL 10m): https://t.me/<your_bot>?start=claim_<token>
 ```
 
-## 4. Запуск через `systemd --user`
-
-```bash
-install -d ~/.config/systemd/user
-sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
-systemctl --user daemon-reload
-systemctl --user enable --now agy-tg.service
-journalctl --user -u agy-tg.service -f
-```
+> **Устанавливаете через AI-агента?** Дайте агенту [runbook для Agent-First установки](/ru/how-to/agent-install). Хотите подключить удалённую рабочую станцию по SSH? См. [Мультихост-бэкенды (SSH)](/ru/how-to/multi-host).

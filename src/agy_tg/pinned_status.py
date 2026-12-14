@@ -40,18 +40,22 @@ def format_pinned_card(
     if rec is None:
         lines.append(t("pinned.no_session", locale=loc))
         return "\n".join(lines)
+    backend = ctrl.hosts.get(rec.host_id) or ctrl.hosts.local
+    if ctrl.hosts.is_multi_host:
+        lines.append(t("menu.host_row", locale=loc, host=escape_html(backend.display_label)))
     if rec.mode == "chat":
         lines.append(t("pinned.mode_chat", locale=loc))
     elif rec.mode == "blank":
         lines.append(t("pinned.mode_blank", locale=loc))
     else:
-        proj = escape_html(label_cwd(ctrl.cfg.projects_root, rec.cwd))
+        proj = escape_html(label_cwd(ctrl.projects_root_for(rec.host_id), rec.cwd))
         lines.append(t("menu.project_row", locale=loc, project=proj))
-    model_lbl = escape_html(resolve_model_name(rec.model, ctrl.acp.available_models))
+    models = backend.acp.available_models or ctrl.acp.available_models
+    model_lbl = escape_html(resolve_model_name(rec.model, models))
     lines.append(t("menu.model_row", locale=loc, model=model_lbl, effort=escape_html(rec.effort)))
-    if ctrl.is_turn_active(chat_id, thread_id):
+    if ctrl.is_turn_active(chat_id, thread_id, session_id=rec.session_id):
         state = t("pinned.worker_busy", locale=loc)
-    elif ctrl.worker_pool.is_loaded(rec.session_id):
+    elif backend.pool.is_loaded(rec.session_id):
         state = t("pinned.worker_hot", locale=loc)
     else:
         state = t("pinned.worker_idle", locale=loc)

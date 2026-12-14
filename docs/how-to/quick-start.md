@@ -38,13 +38,29 @@ AGY_TG_TIMEZONE=UTC
 
 Leave `AGY_TG_OWNER_ID` unset on first run to use the automatic 10-minute claim link.
 
-## 3. First Run & Owner Claim
+## 3. Preflight Check (`agy-tg doctor`)
+
+Validate environment permissions, local `agy`, Telegram API connectivity, and any configured SSH hosts before starting the polling loop:
 
 ```bash
-uv run agy-tg
+uv run agy-tg doctor
+# Machine-readable JSON output for scripts & AI agents:
+# uv run agy-tg doctor --json
 ```
 
-Look for the one-time link in stdout:
+## 4. Enable `systemd --user` Service & Claim Ownership
+
+Generate and install `~/.config/systemd/user/agy-tg.service` automatically for your current checkout, enable linger so the service survives SSH logout, and read the 10-minute claim link:
+
+```bash
+uv run agy-tg setup-systemd --install
+systemctl --user daemon-reload
+systemctl --user enable --now agy-tg.service
+loginctl enable-linger "$USER"
+journalctl --user -u agy-tg.service -n 40 --no-pager
+```
+
+Look for the one-time link in the startup log (or run `uv run agy-tg` in foreground first):
 
 ```text
 [agy-tg] FIRST-RUN OWNER CLAIM (TTL 10m): https://t.me/<your_bot>?start=claim_<token>
@@ -52,12 +68,4 @@ Look for the one-time link in stdout:
 
 Open it in Telegram to register as the owner and unlock the full admin interface.
 
-## 4. Enable `systemd --user` Service
-
-```bash
-install -d ~/.config/systemd/user
-sed "s|%h/agy-tg|$PWD|g" deploy/systemd/agy-tg.service > ~/.config/systemd/user/agy-tg.service
-systemctl --user daemon-reload
-systemctl --user enable --now agy-tg.service
-journalctl --user -u agy-tg.service -f
-```
+> **Using an AI coding agent to install?** Point your agent to [Agent-First Installation Runbook](/how-to/agent-install). Want to control a remote workstation over SSH too? See [Multi-Host Execution Backends](/how-to/multi-host).

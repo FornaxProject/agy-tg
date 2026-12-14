@@ -52,3 +52,22 @@ description: Справочник всех переменных AGY_TG_*, заг
 | `AGY_TG_VOICE_LANGUAGE` | не задан | Принудительный код языка (`ru`, `en`); без параметра — автоопределение |
 | `AGY_TG_VOICE_IDLE_UNLOAD_SEC` | `600` | Выгрузка модели из RAM после простоя |
 | `AGY_TG_VOICE_MAX_BYTES` | `20971520` | Максимальный размер входящего аудио (20 МБ) |
+
+## Мультихост-бэкенды (SSH)
+
+Удалённые SSH-бэкенды опциональны и доступны только владельцу (`local` всегда активен). См. [Мультихост-бэкенды (SSH)](/ru/how-to/multi-host) и `config/hosts.toml.example`.
+
+| Переменная | По умолчанию | Описание |
+| --- | --- | --- |
+| `AGY_TG_HOSTS_FILE` | `~/.config/agy-tg/hosts.toml` | Путь к опциональному TOML-реестру хостов (права `0600`) |
+| `AGY_TG_HOSTS_JSON` | не задан | Опциональный JSON-словарь хостов (переопределяет `hosts.toml`) |
+| `AGY_TG_HOST_HEALTH_INTERVAL_SEC` | `60` | Интервал фоновых проверок SSH-хостов в секундах (`0` отключает) |
+
+## Подкоманды CLI
+
+| Команда | Назначение |
+| --- | --- |
+| `uv run agy-tg` (или `run`) | Запуск Telegram-моста |
+| `uv run agy-tg doctor [--json] [--offline]` | Неинтерактивная диагностика env, Telegram API, песочницы и SSH-хостов |
+| `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Генерация или установка `~/.config/systemd/user/agy-tg.service` |
+| `uv run agy-tg --version` | Вывод версии `agy-tg` |

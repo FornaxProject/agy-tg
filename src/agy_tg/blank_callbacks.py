@@ -85,7 +85,8 @@ async def handle_blank_callback(
         draft.awaiting_input = False
         group = parts[1] if len(parts) > 1 else "all"
         page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
-        projects = ctrl.refresh_projects()
+        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=actor_uid)
+        projects, _ = await ctrl.refresh_projects_for_host(active_host)
         text, kb = render_blank_refs_picker(
             projects, set(draft.refs), group=group, page=page, locale=loc
         )
@@ -97,7 +98,10 @@ async def handle_blank_callback(
         idx = int(parts[1])
         group = parts[2]
         page = int(parts[3]) if parts[3].isdigit() else 0
-        projects = ctrl.project_index or ctrl.refresh_projects()
+        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=actor_uid)
+        projects = ctrl.cached_projects_for_host(active_host)
+        if not projects:
+            projects, _ = await ctrl.refresh_projects_for_host(active_host)
         if 0 <= idx < len(projects):
             rel = projects[idx]
             if rel in draft.refs:
@@ -164,7 +168,7 @@ async def handle_unassigned_callback(
         return
 
     if action == "proj":
-        text, kb = ctrl.build_projects_screen(user_id=actor_uid)
+        text, kb = await ctrl.build_projects_screen_async(chat_id, thread_id, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id, text=t("blank.toast_pick_project", locale=loc))
         return

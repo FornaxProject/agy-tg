@@ -108,10 +108,14 @@ def render_main_menu(
     is_owner: bool = True,
     admin_cb: str | None = None,
     is_pinned: bool = False,
+    host_label: str = "",
+    host_cb: str | None = None,
     locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build main status card and role-scoped action keyboard for a chat or topic."""
     lines = [t("menu.title", locale=locale), ""]
+    if is_owner and host_label:
+        lines.append(t("menu.host_row", locale=locale, host=escape_html(host_label)))
     if rec is None:
         lines.append(t("menu.mode_unset" if is_owner else "menu.mode_guest_unset", locale=locale))
         lines.append(t("menu.status_none", locale=locale))
@@ -187,6 +191,14 @@ def render_main_menu(
             styled_btn(t("menu.pick_project", locale=locale), CB_NAV.encode("proj", "all", 0)),
             styled_btn(t("menu.blank_project", locale=locale), CB_NAV.encode("blank")),
         )
+        if host_cb is not None:
+            kb.row(
+                styled_btn(
+                    t("menu.host_btn", locale=locale, host=host_label or "Host"),
+                    host_cb,
+                    limit=LIST_BTN_LIMIT,
+                )
+            )
         kb.row(
             styled_btn(t("menu.sessions", locale=locale), CB_NAV.encode("sess", 0)),
             styled_btn(t("menu.quotas", locale=locale), CB_NAV.encode("quota")),
@@ -211,6 +223,14 @@ def render_main_menu(
             styled_btn(t("menu.model_btn", locale=locale), CB_NAV.encode("model")),
             styled_btn(t("menu.effort_btn", locale=locale), CB_NAV.encode("effort")),
         )
+        if host_cb is not None:
+            kb.row(
+                styled_btn(
+                    t("menu.host_btn", locale=locale, host=host_label or "Host"),
+                    host_cb,
+                    limit=LIST_BTN_LIMIT,
+                )
+            )
         if rec.mode == "project":
             kb.row(
                 styled_btn("📋 /plan", CB_NAV.encode("qcmd", "plan")),
@@ -241,16 +261,32 @@ def render_main_menu(
     return "\n".join(lines), kb.build()
 
 
+def _append_host_tabs(
+    kb: InlineKeyboardBuilder, host_tabs: list[tuple[str, str, bool]] | None
+) -> None:
+    if not host_tabs or len(host_tabs) <= 1:
+        return
+    btns = [styled_btn(f"{'✅ ' if sel else ''}{lbl}", cb) for lbl, cb, sel in host_tabs]
+    for idx in range(0, len(btns), 3):
+        kb.row(*btns[idx : idx + 3])
+
+
 def render_quota_screen(
     rows: list[QuotaRow],
     *,
     now: datetime | None = None,
     guest_summary: GuestUsageSummary | None = None,
     tz_name: str = "UTC",
+    host_label: str = "",
+    host_tabs: list[tuple[str, str, bool]] | None = None,
+    refresh_cb: str | None = None,
     locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
-    """Build quota card with optional guest consumption summary, Refresh, and Back buttons."""
+    """Build quota card with optional host tabs, guest summary, Refresh, and Back buttons."""
     text = format_quota_html(rows, now=now, tz_name=tz_name, locale=locale)
+    if host_label:
+        header = t("hosts.quota_host_header", locale=locale, host=escape_html(host_label))
+        text = f"{header}\n{text}"
     if guest_summary is not None and guest_summary.entries:
         g_lines = [
             "",
@@ -270,8 +306,13 @@ def render_quota_screen(
             )
         text = f"{text}\n" + "\n".join(g_lines)
     kb = InlineKeyboardBuilder()
+    _append_host_tabs(kb, host_tabs)
     kb.row(
-        styled_btn(t("menu.refresh", locale=locale), CB_NAV.encode("quota_ref"), style="primary"),
+        styled_btn(
+            t("menu.refresh", locale=locale),
+            refresh_cb or CB_NAV.encode("quota_ref"),
+            style="primary",
+        ),
         styled_btn(t("menu.back", locale=locale), CB_NAV.encode("menu")),
     )
     return text, kb.build()
@@ -288,17 +329,35 @@ def render_guest_quota_screen(html_text: str, *, locale: str = "en") -> tuple[st
 
 
 def render_quota_error(
-    exc: Exception, *, locale: str = "en", is_guest: bool = False
+    exc: Exception,
+    *,
+    locale: str = "en",
+    is_guest: bool = False,
+    host_label: str = "",
+    host_tabs: list[tuple[str, str, bool]] | None = None,
+    refresh_cb: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Build quota error card with Retry and Back buttons."""
     if is_guest:
         text = t("quota.guest_error_generic", locale=locale)
     else:
         safe_err = scrub_sensitive_text(str(exc))[:400]
-        text = f"{t('quota.error_title', locale=locale)}\n\n<code>{escape_html(safe_err)}</code>"
+        prefix = (
+            f"{t('hosts.quota_host_header', locale=locale, host=escape_html(host_label))}\n"
+            if host_label
+            else ""
+        )
+        title = t("quota.error_title", locale=locale)
+        text = f"{prefix}{title}\n\n<code>{escape_html(safe_err)}</code>"
     kb = InlineKeyboardBuilder()
+    if not is_guest:
+        _append_host_tabs(kb, host_tabs)
     kb.row(
-        styled_btn(t("menu.refresh", locale=locale), CB_NAV.encode("quota_ref"), style="primary"),
+        styled_btn(
+            t("menu.refresh", locale=locale),
+            refresh_cb or CB_NAV.encode("quota_ref"),
+            style="primary",
+        ),
         styled_btn(t("menu.back", locale=locale), CB_NAV.encode("menu")),
     )
     return text, kb.build()

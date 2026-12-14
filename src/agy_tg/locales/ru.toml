@@ -13,6 +13,8 @@ mode_blank = "✨ Режим: <b>Бланк-инкубатор</b>"
 chat_label = "💬 Просто чат"
 blank_label = "✨ Бланк-инкубатор"
 project_row = "📁 Проект: <code>{project}</code>"
+host_row = "🖥 Хост: <code>{host}</code>"
+host_btn = "🖥 {host}"
 model_row = "🧠 Модель: <code>{model}</code> · <code>{effort}</code>"
 refs_row = "📎 Ориентиры: {refs}"
 status_none = "⚡ Статус: ⚪ нет активной сессии"
@@ -315,6 +317,7 @@ cmd_artifacts = "Артефакты и файлы сессии"
 cmd_model = "Выбор модели"
 cmd_effort = "Уровень мышления"
 cmd_quota = "Остатки квот и сброс"
+cmd_host = "Сменить хост исполнения"
 cmd_access = "Доступ, гости и OAuth"
 cmd_cancel = "Остановить текущий ход"
 cmd_close = "Закрыть сессию топика"
@@ -344,6 +347,7 @@ owner_help = """🚀 <b>Antigravity · агент</b>
 • /artifacts — артефакты и файлы текущей сессии
 • /model · /effort — модель и уровень мышления
 • /quota — остатки квот и сброс
+• /host <code>[имя]</code> — переключение хоста исполнения и статус
 • /access — доступ, гости и OAuth
 • /cancel — остановить текущий ход
 • /close — закрыть сессию топика
@@ -395,3 +399,19 @@ panel_enabled = "🚀 <b>Панель быстрого доступа включ
 session_error_title = "Не удалось запустить сессию агента"
 guest_internal_error = "Не удалось выполнить действие. Попробуйте повторить позже."
 cancel = "❌ Отмена"
+
+[hosts]
+title = "🖥 <b>Хосты исполнения</b>"
+active_line = "Хост для этого чата: <code>{host}</code>"
+single_note = "<i>Настроен только локальный хост. Добавьте удалённые хосты в ~/.config/agy-tg/hosts.toml.</i>"
+switch_hint = "<i>Смена хоста применяется к новым сессиям; активные ходы на других хостах продолжают работу в фоне.</i>"
+status_online = "🟢 онлайн"
+status_offline = "🔴 офлайн"
+workers_stat = "воркеры {live}/{cap}"
+active_turns_stat = "активных {count}"
+toast_selected = "🖥 Хост: {host}"
+toast_refreshed = "Статус хостов обновлён"
+toast_not_found = "Хост не найден"
+offline_projects_banner = "⚠️ <b>Хост <code>{host}</code> недоступен</b> (показан кэш)"
+btn_switch_host = "🖥 Хост: {host}"
+quota_host_header = "🖥 Хост: <b>{host}</b>"

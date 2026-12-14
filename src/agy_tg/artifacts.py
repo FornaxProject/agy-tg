@@ -12,13 +12,16 @@ import structlog
 
 from agy_tg.attachments import (
     IMAGE_EXTS,
+    MAX_DOC_BYTES,
     allowed_roots,
     is_safe_path,
     is_valid_session_id,
     read_file_nofollow,
+    send_bytes_to_telegram,
     send_file_to_telegram,
 )
 from agy_tg.blank_callbacks import show_screen
+from agy_tg.host_types import LOCAL_HOST_ID, session_allowed_roots
 from agy_tg.i18n import t
 from agy_tg.render import send_markdown_reply, send_topic_message
 from agy_tg.tg_kit.markup import CallbackCodec, InlineKeyboardBuilder, escape_html
@@ -232,17 +235,45 @@ async def handle_artifact_callback(
 
     if action == "orig" and len(parts) > 1:
         batch_id = parts[1]
-        paths = ctrl.get_original_batch(batch_id, user_id=actor_uid)
-        if not paths:
+        meta = ctrl.get_original_batch_meta(batch_id, user_id=actor_uid)
+        if meta is None or not meta[1]:
             await ctrl.tg.answer_callback_query(
                 cb_id, text=t("artifacts.toast_originals_expired", locale=loc)
             )
             return
+        batch_host_id, raw_paths = meta
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("artifacts.toast_sending_originals", locale=loc)
         )
         is_guest = ctrl.is_guest_user(actor_uid)
         rec_orig = ctrl.store.get(chat_id, thread_id)
+        if not is_guest and batch_host_id != LOCAL_HOST_ID:
+            backend = ctrl.hosts.get(batch_host_id)
+            if backend is None:
+                return
+            r_roots = (
+                session_allowed_roots(backend.transport, rec_orig)
+                if rec_orig is not None and rec_orig.host_id == batch_host_id
+                else (backend.transport.scratch_dir,)
+            )
+            for raw_p in raw_paths:
+                try:
+                    data = await backend.transport.read_file(
+                        raw_p, allowed_roots=r_roots, max_bytes=MAX_DOC_BYTES
+                    )
+                except Exception:
+                    continue
+                fname = Path(raw_p).name
+                await send_bytes_to_telegram(
+                    ctrl.tg,
+                    chat_id,
+                    fname,
+                    data,
+                    thread_id=thread_id,
+                    as_photo=False,
+                    caption=fname,
+                )
+            return
         if rec_orig is not None and (
             not is_guest or actor_uid is None or rec_orig.user_id == actor_uid
         ):
@@ -252,8 +283,8 @@ async def handle_artifact_callback(
             roots = (g_dir.resolve(),) if g_dir.exists() else ()
         else:
             roots = (ctrl.cfg.scratch_dir.resolve(),) if ctrl.cfg.scratch_dir.exists() else ()
-        for path in paths:
-            safe = is_safe_path(path, roots)
+        for raw_p in raw_paths:
+            safe = is_safe_path(Path(raw_p), roots)
             if safe is not None:
                 await send_file_to_telegram(
                     ctrl.tg, chat_id, safe, thread_id=thread_id, as_photo=False, caption=safe.name
@@ -285,8 +316,15 @@ async def handle_artifact_callback(
             cb_id, text=t("common.no_active_session_toast", locale=loc)
         )
         return
+    is_guest = ctrl.is_guest_user(actor_uid)
+    is_remote = not is_guest and rec.host_id != LOCAL_HOST_ID
+    remote_backend = ctrl.hosts.require(rec.host_id) if is_remote else None
     b_root = ctrl.brain_root_for(actor_uid)
-    items = discover_artifacts(b_root, rec.session_id)
+    items = (
+        await remote_backend.transport.list_artifacts(rec.session_id)
+        if remote_backend is not None
+        else discover_artifacts(b_root, rec.session_id)
+    )
 
     if action == "list":
         page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
@@ -300,6 +338,59 @@ async def handle_artifact_callback(
         await ctrl.tg.answer_callback_query(cb_id, text=t("artifacts.toast_not_found", locale=loc))
         return
     target = items[idx]
+    if remote_backend is not None:
+        r_roots = session_allowed_roots(remote_backend.transport, rec)
+        if action == "dl":
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("artifacts.toast_sending_file", locale=loc, name=target.name)
+            )
+            try:
+                raw_dl = await remote_backend.transport.read_file(
+                    str(target.path), allowed_roots=r_roots, max_bytes=MAX_DOC_BYTES
+                )
+            except Exception:
+                await send_topic_message(
+                    ctrl.tg,
+                    chat_id,
+                    t("artifacts.toast_not_found", locale=loc),
+                    thread_id=thread_id,
+                )
+                return
+            await send_bytes_to_telegram(
+                ctrl.tg,
+                chat_id,
+                target.name,
+                raw_dl,
+                thread_id=thread_id,
+                as_photo=False,
+                caption=target.name,
+            )
+            return
+        if action == "view":
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("artifacts.toast_opening_file", locale=loc, name=target.name)
+            )
+            try:
+                raw_v = await remote_backend.transport.read_file(
+                    str(target.path), allowed_roots=r_roots, max_bytes=_MAX_VIEW_BYTES
+                )
+            except Exception:
+                await send_topic_message(
+                    ctrl.tg,
+                    chat_id,
+                    t("artifacts.toast_not_found", locale=loc),
+                    thread_id=thread_id,
+                )
+                return
+            body = raw_v.decode("utf-8", errors="replace")
+            header = f"📝 <b>{escape_html(target.name)}</b>"
+            await send_markdown_reply(
+                ctrl.tg, chat_id, body, header, thread_id=thread_id, locale=loc
+            )
+            return
+        await ctrl.tg.answer_callback_query(cb_id)
+        return
+
     sdir = b_root / rec.session_id
     sdir_resolved = (
         sdir.resolve() if is_valid_session_id(rec.session_id) and sdir.is_dir() else None
