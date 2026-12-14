@@ -29,3 +29,11 @@
 task check   # ruff check, ruff format --check, mypy --strict, config smoke, pytest
 task ci      # gitleaks + uv lock --check + task check
 ```
+
+## Installing or Operating `agy-tg` as an AI Agent
+
+If you were asked by a user to **install, configure, or connect a remote SSH host** for `agy-tg` (rather than modify its source code), follow the deterministic agent runbook in [docs/how-to/agent-install.md](docs/how-to/agent-install.md):
+
+1. Install dependencies with `uv sync` (or `uv sync --extra voice`), prepare `~/.config/agy-tg/env` (`chmod 0600`), and ask the user **only** for `AGY_TG_BOT_TOKEN` (never print or log the token).
+2. Verify everything non-interactively with `uv run agy-tg doctor --json` until `"ok": true`.
+3. Generate and install the user service with `uv run agy-tg setup-systemd --install`, enable it + `loginctl enable-linger "$USER"`, and extract the one-time `FIRST-RUN OWNER CLAIM` link from `journalctl --user -u agy-tg.service` for the user to tap in Telegram.

@@ -1,0 +1,34 @@
+# Optional multi-host execution backends (~/.config/agy-tg/hosts.toml, mode 0600)
+# Single-host installations do NOT need this file ("local" is always enabled implicitly).
+#
+# Install:
+#   install -d -m 0700 ~/.config/agy-tg
+#   cp config/hosts.toml.example ~/.config/agy-tg/hosts.toml
+#   chmod 0600 ~/.config/agy-tg/hosts.toml
+#
+# Verify before starting the bridge:
+#   uv run agy-tg doctor --json
+
+[hosts.local]
+label = "Main Server"
+
+# Example 1: Remote Linux server or workstation reachable over SSH alias (direct LAN/VPN
+# or reverse SSH tunnel — see deploy/systemd/agy-tg-tunnel.service.example).
+# Prerequisites:
+#   1. Dedicated SSH key configured in ~/.ssh/config for the alias below.
+#   2. Host key pre-pinned in ~/.ssh/known_hosts (agy-tg enforces StrictHostKeyChecking=yes).
+#   3. Authenticated `agy` CLI installed on the remote host.
+[hosts.workstation]
+kind = "ssh"
+label = "Workstation"
+ssh_target = "workstation"
+# identity_file = "~/.ssh/id_ed25519_workstation"
+# known_hosts = "~/.ssh/known_hosts"
+agy_bin = "~/.local/bin/agy"
+projects_root = "~/projects"
+brain_root = "~/.gemini/antigravity-cli/brain"
+scratch_dir = "~/.local/share/agy-tg/scratch-chat"
+max_live_workers = 2
+connect_timeout_sec = 5
+io_timeout_sec = 15
+enabled = false

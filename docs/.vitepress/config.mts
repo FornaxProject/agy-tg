@@ -6,6 +6,8 @@ const enSidebar = [
     collapsed: false,
     items: [
       { text: 'Quick Start & Systemd', link: '/how-to/quick-start' },
+      { text: 'Agent-First Install', link: '/how-to/agent-install' },
+      { text: 'Multi-Host Backends (SSH)', link: '/how-to/multi-host' },
       { text: 'Multi-User Bubblewrap Isolation', link: '/how-to/multi-user-isolation' },
       { text: 'Local Voice STT (faster-whisper)', link: '/how-to/voice-stt' },
     ],
@@ -16,6 +18,7 @@ const enSidebar = [
     items: [
       { text: 'Architecture & Security Model', link: '/explanation/architecture' },
       { text: 'ADR-0001: Multi-User Isolation', link: '/adr/0001-multi-user-isolation' },
+      { text: 'ADR-0002: Multi-Host Backends', link: '/adr/0002-multi-host-backends' },
     ],
   },
   {
@@ -39,6 +42,8 @@ const ruSidebar = [
     collapsed: false,
     items: [
       { text: 'Быстрый старт и systemd', link: '/ru/how-to/quick-start' },
+      { text: 'Установка AI-агентом', link: '/ru/how-to/agent-install' },
+      { text: 'Мультихост-бэкенды (SSH)', link: '/ru/how-to/multi-host' },
       { text: 'Изоляция гостей (Bubblewrap)', link: '/ru/how-to/multi-user-isolation' },
       { text: 'Локальный голос (faster-whisper)', link: '/ru/how-to/voice-stt' },
     ],
@@ -49,6 +54,7 @@ const ruSidebar = [
     items: [
       { text: 'Архитектура и модель угроз', link: '/ru/explanation/architecture' },
       { text: 'ADR-0001: Изоляция гостей (EN)', link: '/adr/0001-multi-user-isolation' },
+      { text: 'ADR-0002: Мультихост-бэкенды (EN)', link: '/adr/0002-multi-host-backends' },
     ],
   },
   {
@@ -90,9 +96,9 @@ export default withMermaid({
       themeConfig: {
         nav: [
           { text: 'Quick Start', link: '/how-to/quick-start' },
+          { text: 'Multi-Host', link: '/how-to/multi-host' },
           { text: 'Multi-User', link: '/how-to/multi-user-isolation' },
           { text: 'Voice STT', link: '/how-to/voice-stt' },
-          { text: 'Architecture', link: '/explanation/architecture' },
           { text: 'Config', link: '/reference/configuration' },
         ],
         sidebar: enSidebar,
@@ -110,9 +116,9 @@ export default withMermaid({
       themeConfig: {
         nav: [
           { text: 'Быстрый старт', link: '/ru/how-to/quick-start' },
+          { text: 'Мультихост', link: '/ru/how-to/multi-host' },
           { text: 'Гости и bwrap', link: '/ru/how-to/multi-user-isolation' },
           { text: 'Голос STT', link: '/ru/how-to/voice-stt' },
-          { text: 'Архитектура', link: '/ru/explanation/architecture' },
           { text: 'Конфиг', link: '/ru/reference/configuration' },
         ],
         sidebar: ruSidebar,

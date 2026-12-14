@@ -52,3 +52,22 @@ All settings use the `AGY_TG_` prefix and are loaded from `~/.config/agy-tg/env`
 | `AGY_TG_VOICE_LANGUAGE` | unset | Optional forced ISO-639-1 language code; auto-detected when omitted |
 | `AGY_TG_VOICE_IDLE_UNLOAD_SEC` | `600` | Unload Whisper model from RAM after idle timeout |
 | `AGY_TG_VOICE_MAX_BYTES` | `20971520` | Maximum inbound audio size in bytes (20 MB) |
+
+## Multi-Host Execution Backends
+
+Owner-only remote SSH backends are optional (`local` is always active). See [Multi-Host Execution Backends](/how-to/multi-host) and `config/hosts.toml.example`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_TG_HOSTS_FILE` | `~/.config/agy-tg/hosts.toml` | Path to optional TOML multi-host registry (mode `0600`) |
+| `AGY_TG_HOSTS_JSON` | unset | Optional inline JSON host map (overrides `hosts.toml`) |
+| `AGY_TG_HOST_HEALTH_INTERVAL_SEC` | `60` | Background SSH host health check interval in seconds (`0` disables) |
+
+## CLI Subcommands
+
+| Command | Purpose |
+| --- | --- |
+| `uv run agy-tg` (or `run`) | Start the Telegram bridge polling loop |
+| `uv run agy-tg doctor [--json] [--offline]` | Run non-interactive preflight checks for env, Telegram API, guest sandbox, and SSH hosts |
+| `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Render or install `~/.config/systemd/user/agy-tg.service` |
+| `uv run agy-tg --version` | Print installed `agy-tg` version |
