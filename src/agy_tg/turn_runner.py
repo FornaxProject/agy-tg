@@ -50,6 +50,7 @@ log = structlog.get_logger(__name__)
 
 CB_STOP = CallbackCodec("x")
 _RAW_QUESTION_OPTION_RE = re.compile(r"^\s*-\s*\[\d+\]\s+", re.MULTILINE)
+_TERMINAL_TOOL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
 
 
 async def build_prompt_blocks(
@@ -141,6 +142,9 @@ async def run_agent_turn(
     focus_text = ""
     checklist_steps: list[str] = []
     captured_questions: list[QuestionItem] = []
+    active_question_call_id: str | None = None
+    pre_question_text = ""
+    needs_chunk_sep = False
     created_artifacts: dict[Path, tuple[bool, bool, str]] = {}
     last_edit = started
     stop_cb = CB_STOP.encode(chat_id, thread_id)
@@ -217,6 +221,7 @@ async def run_agent_turn(
 
     async def _on_update(_sid: str, upd: dict[str, Any]) -> None:
         nonlocal progress_note, focus_text, checklist_steps, captured_questions
+        nonlocal active_question_call_id, pre_question_text, needs_chunk_sep
         kind = str(upd.get("sessionUpdate", ""))
         if kind == "agent_message_chunk":
             content = upd.get("content")
@@ -224,34 +229,71 @@ async def run_agent_turn(
                 content.get("text", "") if isinstance(content, dict) else str(upd.get("text", ""))
             )
             if piece:
-                current_chunks.append(str(piece))
-                all_chunks.append(str(piece))
+                text_piece = str(piece)
+                if needs_chunk_sep:
+                    if (
+                        current_chunks
+                        and not current_chunks[-1].endswith(("\n", " "))
+                        and not text_piece.startswith(("\n", " "))
+                    ):
+                        current_chunks.append("\n\n")
+                        all_chunks.append("\n\n")
+                    needs_chunk_sep = False
+                current_chunks.append(text_piece)
+                all_chunks.append(text_piece)
         elif kind in ("tool_call", "tool_call_update"):
-            if current_chunks:
-                progress_note = "".join(current_chunks).strip()
-                current_chunks.clear()
             name = str(upd.get("name") or "")
             args = extract_tool_args(upd)
+            status = str(upd.get("status") or "").lower()
+            call_id = str(upd.get("toolCallId") or "")
             if name == "update_focus" or (not name and "focus" in args):
                 if val := str(args.get("focus") or "").strip():
                     focus_text = val
+                needs_chunk_sep = bool(current_chunks)
             elif name == "update_steps" or (not name and "steps" in args):
                 if parsed_steps := parse_steps_checklist(args):
                     checklist_steps = parsed_steps
+                needs_chunk_sep = bool(current_chunks)
             elif name == "ask_question" or (not name and "questions" in args):
-                if parsed_q := parse_questions_from_args(args):
-                    captured_questions = parsed_q
-            elif (
-                name == "write_file"
-                and "ArtifactMetadata" in args
-                and (meta := parse_artifact_meta(args)) is not None
-            ):
-                key = (
-                    meta[0]
-                    if transport is not None and not transport.is_local
-                    else meta[0].resolve(strict=False)
-                )
-                created_artifacts[key] = (meta[1], meta[2], meta[3])
+                if kind == "tool_call" and status not in _TERMINAL_TOOL_STATUSES:
+                    if current_chunks:
+                        pre_question_text = "".join(current_chunks).strip()
+                        progress_note = pre_question_text
+                        current_chunks.clear()
+                    needs_chunk_sep = False
+                    if parsed_q := parse_questions_from_args(args):
+                        captured_questions = parsed_q
+                        active_question_call_id = call_id or None
+                elif kind == "tool_call_update":
+                    if status in _TERMINAL_TOOL_STATUSES:
+                        if captured_questions and (
+                            not active_question_call_id or call_id == active_question_call_id
+                        ):
+                            captured_questions = []
+                            active_question_call_id = None
+                            pre_question_text = ""
+                    elif (
+                        active_question_call_id
+                        and call_id == active_question_call_id
+                        and (parsed_q := parse_questions_from_args(args))
+                    ):
+                        captured_questions = parsed_q
+            else:
+                if current_chunks:
+                    progress_note = "".join(current_chunks).strip()
+                    current_chunks.clear()
+                needs_chunk_sep = False
+                if (
+                    name == "write_file"
+                    and "ArtifactMetadata" in args
+                    and (meta := parse_artifact_meta(args)) is not None
+                ):
+                    key = (
+                        meta[0]
+                        if transport is not None and not transport.is_local
+                        else meta[0].resolve(strict=False)
+                    )
+                    created_artifacts[key] = (meta[1], meta[2], meta[3])
         if (time.monotonic() - last_edit) >= settings.status_edit_interval_sec:
             _schedule_status()
             await asyncio.sleep(0)
@@ -303,9 +345,30 @@ async def run_agent_turn(
             final_text = t("turn.stopped", locale=locale)
 
         if captured_questions:
-            if final_text and not _is_acp_question_fallback(final_text, captured_questions):
+            if tail_text and not _is_acp_question_fallback(tail_text, captured_questions):
+                if pre_question_text and pre_question_text not in tail_text:
+                    reply_before_q = f"{pre_question_text}\n\n{tail_text}"
+                else:
+                    reply_before_q = tail_text
+            else:
+                reply_before_q = pre_question_text
+            if reply_before_q:
                 await send_markdown_reply(
-                    tg, chat_id, final_text, "", thread_id=thread_id, locale=locale
+                    tg, chat_id, reply_before_q, footer, thread_id=thread_id, locale=locale
+                )
+            if reply_before_q or created_artifacts:
+                await deliver_turn_files(
+                    tg=tg,
+                    settings=settings,
+                    chat_id=chat_id,
+                    thread_id=thread_id,
+                    rec=rec,
+                    final_text=reply_before_q,
+                    created_artifacts=created_artifacts,
+                    on_register_originals=on_register_originals,
+                    transport=transport,
+                    is_guest=is_guest,
+                    locale=locale,
                 )
             qs = QuestionSession(items=tuple(captured_questions), locale=locale)
             q_html, q_kb = render_question_screen(qs, locale=locale)

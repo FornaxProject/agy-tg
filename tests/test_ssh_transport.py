@@ -351,11 +351,15 @@ async def test_remote_delivery_and_artifact_callbacks_use_transport(tmp_path: Pa
     )
     img_path = "/remote/brain/rs-1/chart.png"
     md_path = "/remote/brain/rs-1/plan.md"
+    src_tsx = "/remote/projects/work/app/src/App.tsx"
+    state_md = "/remote/projects/work/app/docs/session_state.md"
     tr = _MemoryRemoteTransport(
         rcfg,
         {
             img_path: b"\x89PNG\r\n\x1a\nDATA",
             md_path: b"# Remote Plan\n\nAll good.",
+            src_tsx: b"export const App = () => null;",
+            state_md: b"# Session State",
         },
     )
     tg = _FakeTg()
@@ -385,13 +389,17 @@ async def test_remote_delivery_and_artifact_callbacks_use_transport(tmp_path: Pa
         chat_id=100,
         thread_id=0,
         rec=rec,
-        final_text=f"See `{img_path}` and [plan](file://{md_path})",
+        final_text=(
+            f"Editing [App.tsx](file://{src_tsx}) and [session_state.md](file://{state_md}). "
+            f"See `{img_path}` and [plan](file://{md_path})"
+        ),
         created_artifacts={Path(md_path): (True, True, "Remote plan")},
         on_register_originals=_reg_orig,
         transport=tr,
     )
     assert (imgs, docs, arts) == (1, 0, 1)
     assert any(m == "sendPhoto" for m, _ in tg.calls)
+    assert not any(m == "sendDocument" for m, _ in tg.calls)
 
     # Now test artifact callback download & view via remote transport
     store = SessionStore(cfg.db_path)

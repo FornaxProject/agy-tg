@@ -11,9 +11,10 @@ SessionMode = Literal["project", "chat", "blank", "guest", "guest_shell"]
 
 _BRIDGE_CAPABILITIES = (
     " Telegram bridge features: "
-    "(1) Any final images/PDFs/files linked as `[filename](file:///abs/path)` in your final reply "
-    "are uploaded to Telegram automatically (link only final deliverables, never scratch/debug "
-    "files, and do not ask whether the bridge attached them). "
+    "(1) Final images, PDFs, and archives linked as `[filename](file:///abs/path)` in your final "
+    "reply are uploaded to Telegram automatically; links to repository source/config/doc files "
+    "stay as inline references and are NOT auto-uploaded (still avoid linking scratch/debug files "
+    "and do not ask whether the bridge attached them). "
     "(2) Markdown artifacts written with `ArtifactMetadata` (`UserFacing=true`) get an interactive "
     "card with download/view buttons (and Approve/Revise buttons when `RequestFeedback=true`). "
     "(3) Calling `ask_question` renders native Telegram single/multi-select buttons automatically."

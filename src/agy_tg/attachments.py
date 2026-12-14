@@ -8,7 +8,7 @@ import mimetypes
 import os
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 
@@ -23,24 +23,34 @@ from agy_tg.tg_kit.markup import InlineKeyboardBuilder
 log = structlog.get_logger(__name__)
 
 IMAGE_EXTS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
-DOCUMENT_EXTS: frozenset[str] = frozenset(
+DELIVERABLE_DOC_EXTS: frozenset[str] = frozenset(
+    {".pdf", ".zip", ".tar", ".gz", ".tgz", ".docx", ".xlsx", ".pptx"}
+)
+ARTIFACT_TEXT_EXTS: frozenset[str] = frozenset(
+    {".md", ".txt", ".csv", ".json", ".yaml", ".yml", ".html", ".svg"}
+)
+DOCUMENT_EXTS: frozenset[str] = DELIVERABLE_DOC_EXTS | ARTIFACT_TEXT_EXTS
+_REPO_NOISE_PARTS: frozenset[str] = frozenset({".github", ".gitea"})
+_REPO_NOISE_NAMES: frozenset[str] = frozenset(
     {
-        ".pdf",
-        ".md",
-        ".txt",
-        ".csv",
-        ".json",
-        ".yaml",
-        ".yml",
-        ".zip",
-        ".tar",
-        ".gz",
-        ".html",
-        ".svg",
-        ".docx",
-        ".xlsx",
+        "session_state.md",
+        "session_log.md",
+        "sessions_log.md",
+        "roadmap.md",
+        "agents.md",
+        "gemini.md",
+        "claude.md",
+        "readme.md",
+        "readme.ru.md",
+        "changelog.md",
+        "taskfile.yml",
+        "taskfile.yaml",
+        "pyproject.toml",
+        "package.json",
+        "package-lock.json",
     }
 )
+_BRAIN_INTERNAL_DIRS: frozenset[str] = frozenset({".system_generated", "scratch", ".user_uploaded"})
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 MAX_DOC_BYTES = 20 * 1024 * 1024
 
@@ -168,6 +178,36 @@ def extract_file_refs(markdown: str) -> list[Path]:
         seen.add(raw)
         out.append(Path(raw))
     return out
+
+
+def is_auto_attachable_ref(
+    path: Path | str,
+    *,
+    brain_session_dir: Path | str | None,
+    mode: str,
+) -> bool:
+    """Return True when a Markdown-referenced path should be auto-uploaded to Telegram."""
+    p = PurePosixPath(str(path))
+    name_low = p.name.lower()
+    ext = p.suffix.lower()
+    if name_low.startswith(".") or name_low.endswith(".metadata.json"):
+        return False
+    if brain_session_dir is not None:
+        bdir = PurePosixPath(str(brain_session_dir))
+        if p.is_relative_to(bdir):
+            rel = p.relative_to(bdir)
+            if any(part in _BRAIN_INTERNAL_DIRS or part.startswith(".") for part in rel.parts[:-1]):
+                return False
+            return ext in IMAGE_EXTS or ext in DELIVERABLE_DOC_EXTS or ext in ARTIFACT_TEXT_EXTS
+    if ext in IMAGE_EXTS or ext in DELIVERABLE_DOC_EXTS:
+        return True
+    if mode in ("project", "blank"):
+        return False
+    if any(part.lower() in _REPO_NOISE_PARTS for part in p.parts):
+        return False
+    if name_low in _REPO_NOISE_NAMES or name_low.startswith(".goreleaser"):
+        return False
+    return ext in ARTIFACT_TEXT_EXTS
 
 
 def _guess_mime(path: Path | str) -> str:

@@ -19,7 +19,9 @@ from agy_tg.attachments import (
     allowed_roots,
     extract_file_refs,
     guest_brain_root,
+    is_auto_attachable_ref,
     is_safe_path,
+    is_valid_session_id,
     send_bytes_to_telegram,
     send_file_to_telegram,
     send_photo_batch,
@@ -141,10 +143,24 @@ async def _deliver_via_transport(
     on_register_originals: Callable[[list[Path]], str] | None,
     locale: str = "en",
 ) -> tuple[int, int, int]:
+    brain_dir = (
+        f"{transport.brain_root.rstrip('/')}/{rec.session_id}"
+        if is_valid_session_id(rec.session_id)
+        else None
+    )
+    explicit_created = {
+        str(art_path)
+        for art_path, (user_facing, _rf, _sum) in created_artifacts.items()
+        if user_facing
+    }
     candidates: list[str] = []
     seen_raw: set[str] = set()
     for ref in extract_file_refs(final_text):
         sref = str(ref)
+        if sref not in explicit_created and not is_auto_attachable_ref(
+            sref, brain_session_dir=brain_dir, mode=rec.mode
+        ):
+            continue
         if sref not in seen_raw:
             seen_raw.add(sref)
             candidates.append(sref)
@@ -161,6 +177,12 @@ async def _deliver_via_transport(
     except Exception:
         log.warning("remote_attachment_scan_failed", host_id=transport.host_id)
         return (0, 0, 0)
+    safe_files = [
+        sf
+        for sf in safe_files
+        if sf.path in explicit_created
+        or is_auto_attachable_ref(sf.path, brain_session_dir=brain_dir, mode=rec.mode)
+    ]
     if not safe_files:
         return (0, 0, 0)
 
@@ -277,29 +299,40 @@ async def deliver_turn_files(
             locale=locale,
         )
     roots = allowed_roots(settings, rec, is_guest=is_guest)
+    b_root = guest_brain_root(settings) if is_guest else settings.brain_root
+    brain_dir = (
+        (b_root / rec.session_id).resolve(strict=False)
+        if is_valid_session_id(rec.session_id)
+        else None
+    )
+    norm_created = {p.resolve(strict=False): val for p, val in created_artifacts.items()}
+    explicit_created = {p for p, (uf, _rf, _sum) in norm_created.items() if uf}
     ordered_paths: list[Path] = []
     seen: set[Path] = set()
 
-    def _add(cand: Path) -> None:
+    def _add(cand: Path, *, explicit: bool = False) -> None:
         safe = is_safe_path(cand, roots)
         if safe is None:
             log.warning("attachment_blocked_or_missing", candidate=str(cand))
+            return
+        if not explicit and not is_auto_attachable_ref(
+            safe, brain_session_dir=brain_dir, mode=rec.mode
+        ):
             return
         if safe not in seen:
             seen.add(safe)
             ordered_paths.append(safe)
 
     for ref in extract_file_refs(final_text):
-        _add(ref)
+        _add(ref, explicit=ref.resolve(strict=False) in explicit_created)
     for art_path, (user_facing, _rf, _sum) in created_artifacts.items():
         if user_facing:
-            _add(art_path)
+            _add(art_path, explicit=True)
     if not ordered_paths:
         return (0, 0, 0)
 
     images = [p for p in ordered_paths if p.suffix.lower() in IMAGE_EXTS]
     others = [p for p in ordered_paths if p.suffix.lower() not in IMAGE_EXTS]
-    b_root = guest_brain_root(settings) if is_guest else settings.brain_root
     brain_artifacts = discover_artifacts(b_root, rec.session_id)
     art_index = {item.path.resolve(): (idx, item) for idx, item in enumerate(brain_artifacts)}
 
@@ -310,7 +343,6 @@ async def deliver_turn_files(
             tg, chat_id, images, thread_id=thread_id, originals_cb=orig_cb, locale=locale
         )
 
-    norm_created = {p.resolve(strict=False): val for p, val in created_artifacts.items()}
     sent_docs = 0
     sent_arts = 0
     for path in others:

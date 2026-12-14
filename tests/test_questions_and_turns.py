@@ -252,3 +252,170 @@ async def test_ask_question_interactive_flow_and_originals_button(tmp_path: Path
         assert CB_ART.decode(orig_cb) == ("orig", "1")
         await ctrl.handle_update(_cb(orig_cb))
         assert any(m == "sendDocument" for m, _ in sent)
+
+
+@pytest.mark.asyncio
+async def test_ask_question_preserves_pre_text_and_does_not_repeat_on_next_turn(
+    tmp_path: Path,
+) -> None:
+    cfg = _settings(tmp_path)
+    q_args = {
+        "questions": [
+            {
+                "question": "Proceed?",
+                "options": ["Yes", "No"],
+                "is_multi_select": False,
+            }
+        ]
+    }
+    call_id = "call_15914152409804642010"
+
+    # Turn 1: agent emits detailed answer BEFORE calling ask_question, then ACP emits
+    # tool_call(in_progress), tool_call_update(pending), and raw "- [1]" fallback chunk.
+    acp_t1 = _ScriptedAcp(
+        [
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "Detailed answer to both of your questions."},
+                "messageId": "step-1",
+            },
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "name": "ask_question",
+                "args": q_args,
+                "status": "in_progress",
+            },
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "ask_question",
+                "args": q_args,
+                "status": "pending",
+            },
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "\nProceed?\n- [1] Yes\n- [2] No\n"},
+            },
+        ]
+    )
+    sent_t1: list[tuple[str, dict[str, Any]]] = []
+    captured_t1: list[QuestionSession] = []
+    async with (
+        httpx.AsyncClient(transport=_recorder(sent_t1)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        await run_agent_turn(
+            tg=tg,
+            acp=acp_t1,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_record(tmp_path),
+            project_label="💬 Просто чат",
+            blocks=[{"type": "text", "text": "question"}],
+            ticker_interval_sec=0.0,
+            on_questions=captured_t1.append,
+        )
+
+    assert len(captured_t1) == 1
+    t1_msgs = [p.get("text", "") for m, p in sent_t1 if m == "sendMessage"]
+    assert any("Detailed answer to both of your questions." in m for m in t1_msgs)
+    assert not any("- [1]" in m for m in t1_msgs)
+    assert any("Proceed?" in m for m in t1_msgs)
+
+    # Turn 2: ACP closes the PREVIOUS ask_question via tool_call_update (in_progress -> completed)
+    # without any new tool_call, then streams the real follow-up reply.
+    acp_t2 = _ScriptedAcp(
+        [
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "ask_question",
+                "args": q_args,
+                "status": "in_progress",
+            },
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "name": "ask_question",
+                "args": q_args,
+                "status": "completed",
+            },
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "Got it — proceeding with Yes!"},
+                "messageId": "step-3",
+            },
+        ]
+    )
+    sent_t2: list[tuple[str, dict[str, Any]]] = []
+    captured_t2: list[QuestionSession] = []
+    async with (
+        httpx.AsyncClient(transport=_recorder(sent_t2)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        await run_agent_turn(
+            tg=tg,
+            acp=acp_t2,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_record(tmp_path),
+            project_label="💬 Просто чат",
+            blocks=[{"type": "text", "text": "Answers to questions:\n1. Proceed? — Yes"}],
+            ticker_interval_sec=0.0,
+            on_questions=captured_t2.append,
+        )
+
+    assert captured_t2 == []
+    t2_msgs = [p.get("text", "") for m, p in sent_t2 if m == "sendMessage"]
+    assert any("Got it — proceeding with Yes!" in m for m in t2_msgs)
+    assert not any("Proceed?" in m for m in t2_msgs)
+    # Normal completion includes model/elapsed footer
+    assert any("gemini-4-neon" in m for m in t2_msgs[-1:])
+
+
+@pytest.mark.asyncio
+async def test_meta_ui_tools_do_not_truncate_reply(tmp_path: Path) -> None:
+    cfg = _settings(tmp_path)
+    sent: list[tuple[str, dict[str, Any]]] = []
+    acp = _ScriptedAcp(
+        [
+            {"sessionUpdate": "agent_message_chunk", "content": {"text": "Checking status..."}},
+            {"sessionUpdate": "tool_call", "name": "run_command", "title": "Run command"},
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "Deploy 0.11.0 succeeded on host 410."},
+            },
+            {
+                "sessionUpdate": "tool_call",
+                "name": "update_steps",
+                "args": {"steps": [{"title": "Deploy", "status": "done"}]},
+            },
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"text": "Waiting for your mobile check."},
+            },
+        ]
+    )
+    async with (
+        httpx.AsyncClient(transport=_recorder(sent)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        await run_agent_turn(
+            tg=tg,
+            acp=acp,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_record(tmp_path),
+            project_label="💬 Просто чат",
+            blocks=[{"type": "text", "text": "deploy"}],
+            ticker_interval_sec=0.0,
+        )
+
+    final_reply = [p["text"] for m, p in sent if m == "sendMessage"][-1]
+    assert "Checking status..." not in final_reply
+    assert "Deploy 0.11.0 succeeded on host 410." in final_reply
+    assert "Waiting for your mobile check." in final_reply
