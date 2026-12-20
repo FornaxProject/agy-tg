@@ -2,6 +2,11 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.5.1] - 2026-12-20
+
+### Fixed
+- **Clean In-Bot Self-Update Restart & Polling Offset Ack:** deferred `systemctl --user restart --no-block` by `0.5s` via background task after sending the restarting notice, added a graceful `getUpdates(offset, poll_seconds=0)` ack on `run_polling` shutdown so Telegram never replays the last callback after restart, and treated `SIGTERM` exit codes (`-15`/`143`) from `systemctl` during cgroup teardown as a successful restart.
+
 ## [1.5.0] - 2026-12-20
 
 ### Added

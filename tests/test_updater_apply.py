@@ -173,3 +173,11 @@ async def test_trigger_systemd_restart_validates_unit_name() -> None:
     ok, detail = await trigger_systemd_restart("agy-tg.service", cmd_runner=fake_runner)
     assert ok is True and detail == "restarting"
     assert captured == [["systemctl", "--user", "restart", "--no-block", "agy-tg.service"]]
+
+    async def sigterm_runner(
+        _argv: Sequence[str], _cwd: Path | None, _timeout: float
+    ) -> tuple[int, str, str]:
+        return (-15, "", "")
+
+    ok_sig, detail_sig = await trigger_systemd_restart("agy-tg.service", cmd_runner=sigterm_runner)
+    assert ok_sig is True and detail_sig == "restarting"

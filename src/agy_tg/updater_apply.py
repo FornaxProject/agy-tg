@@ -210,9 +210,9 @@ async def trigger_systemd_restart(
         return (False, "invalid_unit_name")
     runner = cmd_runner or default_cmd_runner
     rc, _, err = await runner(service_restart_argv(unit), None, 15.0)
-    if rc != 0:
-        return (False, scrub_sensitive_text(err.strip())[:160] or f"exit {rc}")
-    return (True, "restarting")
+    if rc in (0, -15, 143):
+        return (True, "restarting")
+    return (False, scrub_sensitive_text(err.strip())[:160] or f"exit {rc}")
 
 
 def build_pending_marker(

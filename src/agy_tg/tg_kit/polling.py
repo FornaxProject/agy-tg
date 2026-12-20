@@ -104,4 +104,11 @@ async def run_polling(
                     error=type(exc).__name__,
                 )
 
+    if offset is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(
+                client.get_updates(offset=offset, poll_seconds=0, allowed_updates=allowed),
+                timeout=2.0,
+            )
+
     return offset

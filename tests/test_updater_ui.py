@@ -173,12 +173,15 @@ async def test_update_callbacks_rbac_busy_guard_and_apply(
             busy_task.cancel()
             ctrl._active_turns.clear()
 
-        # Owner check + apply under systemd
+        # Owner check + apply under systemd (deferred restart runs after message is sent)
+        ctrl.update_restart_delay_sec = 0.02
         monkeypatch.setenv("INVOCATION_ID", "unit-run-1")
         await ctrl.handle_update(_cb_update(100, CB_UPD.encode("chk")))
         await ctrl.handle_update(_cb_update(100, CB_UPD.encode("go", "v1.4.0")))
 
         assert applied_tags == ["v1.4.0"]
+        assert restarted_units == []  # deferred so polling can advance getUpdates offset first
+        await asyncio.sleep(0.05)
         assert restarted_units == ["agy-tg.service"]
         marker = tmp_path / "update_pending.json"
         assert marker.is_file()

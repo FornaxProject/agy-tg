@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import structlog
@@ -134,16 +135,13 @@ async def handle_update_callback(
         )
         async with ctrl.update_lock:
             applied = await ctrl.apply_update_fn(tag)
-            restarted = False
-            if applied.ok and applied.detail == "applied" and is_running_under_systemd():
+            will_restart = applied.ok and applied.detail == "applied" and is_running_under_systemd()
+            if will_restart:
                 marker_path = ctrl.cfg.db_path.parent / "update_pending.json"
                 write_pending_update(
                     marker_path,
                     build_pending_marker(applied, chat_id=chat_id, thread_id=thread_id),
                 )
-                restarted, restart_err = await ctrl.restart_service_fn(ctrl.cfg.update_systemd_unit)
-                if not restarted:
-                    log.warning("update_systemd_restart_failed", error=restart_err)
             final = ApplyResult(
                 ok=applied.ok,
                 from_version=applied.from_version,
@@ -151,7 +149,7 @@ async def handle_update_callback(
                 rolled_back=applied.rolled_back,
                 backup_path=applied.backup_path,
                 prev_commit=applied.prev_commit,
-                restart_triggered=restarted,
+                restart_triggered=will_restart,
                 detail=applied.detail,
             )
             log.info(
@@ -168,6 +166,19 @@ async def handle_update_callback(
                 render_apply_result(final, unit=ctrl.cfg.update_systemd_unit, locale=loc),
                 thread_id=thread_id,
             )
+            if will_restart:
+
+                async def _deferred_restart() -> None:
+                    if ctrl.update_restart_delay_sec > 0:
+                        await asyncio.sleep(ctrl.update_restart_delay_sec)
+                    ok_r, err_r = await ctrl.restart_service_fn(ctrl.cfg.update_systemd_unit)
+                    if not ok_r:
+                        log.warning("update_systemd_restart_failed", error=err_r)
+
+                if ctrl.update_restart_delay_sec > 0:
+                    ctrl.spawn_bg_task(_deferred_restart())
+                else:
+                    await _deferred_restart()
         return
 
     await ctrl.tg.answer_callback_query(cb_id)

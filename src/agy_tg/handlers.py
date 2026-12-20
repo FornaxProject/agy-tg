@@ -155,6 +155,7 @@ class BridgeController:
         self.restart_service_fn: Callable[[str], Awaitable[tuple[bool, str]]] = (
             restart_service_fn if restart_service_fn is not None else default_restart_service
         )
+        self.update_restart_delay_sec: float = 0.5
 
     def total_active_tasks(self) -> int:
         """Return total count of currently running turns (all hosts/guests) and voice tasks."""
