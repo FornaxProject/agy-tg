@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: Version & OS
-      placeholder: "v1.0.0 on Linux x64 / Windows 11"
+      placeholder: "v1.2.0 on Debian 13 / Ubuntu 24.04 / WSL2 (x86_64 or arm64)"
     validations:
       required: true
   - type: textarea

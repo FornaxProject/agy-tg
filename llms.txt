@@ -1,0 +1,28 @@
+# agy-tg
+
+> Self-hosted, Zero-Trust Telegram bridge for Google Antigravity (`agy acp`) with multi-host SSH backends, Bubblewrap multi-user isolation, 5h/7d quotas, EN/RU i18n, and optional local faster-whisper STT. Licensed under GNU AGPL-3.0-only.
+
+## Quick Commands
+
+- Install core: `uv sync`
+- Install with local voice STT: `uv sync --extra voice`
+- Non-interactive preflight check: `uv run agy-tg doctor --json`
+- Install user systemd service: `uv run agy-tg setup-systemd --install`
+- Local quality gates: `task check` (`ruff`, `mypy --strict`, config smoke, `pytest`), `task ci` (`gitleaks` + `uv lock --check` + `task check`)
+
+## Documentation
+
+- [Quick Start & systemd](docs/how-to/quick-start.md): End-to-end manual installation and first-run one-time owner claim.
+- [Agent-First Install Runbook](docs/how-to/agent-install.md): Step-by-step non-interactive deployment guide designed for AI coding agents using `doctor --json` and `setup-systemd`.
+- [Multi-Host SSH Backends](docs/how-to/multi-host.md): Routing Telegram topics to remote Linux/WSL2 hosts over pinned SSH (`config/hosts.toml.example`).
+- [Multi-User Bubblewrap Isolation](docs/how-to/multi-user-isolation.md): Provisioning `agy-guest`, POSIX ACLs, wildcard-free `sudoers`, per-UID mount namespaces, and quota shares.
+- [Local Voice STT](docs/how-to/voice-stt.md): Running local `faster-whisper` (`base`/`small`, CPU `int8`) with 10-minute idle RAM unload.
+- [Architecture & Security Model](docs/explanation/architecture.md): SlotScheduler, GuestPermissionGuard, symlink/SSRF hardening, and secret redaction.
+- [Configuration Reference](docs/reference/configuration.md): All environment variables (`.env.example`) and runtime options.
+- [Security Policy](SECURITY.md): Vulnerability reporting via GitHub Security Advisories and threat model notes.
+
+## Optional / Russian Docs
+
+- [README (RU)](README.ru.md)
+- [Online Docs (EN)](https://fornaxproject.github.io/agy-tg/)
+- [Online Docs (RU)](https://fornaxproject.github.io/agy-tg/ru/)

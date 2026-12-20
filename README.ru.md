@@ -26,7 +26,8 @@
   <a href="#изоляция-гостей">Изоляция гостей</a> ·
   <a href="#потребление-ресурсов">Ресурсы</a> ·
   <a href="#философия-и-границы-проекта">Философия</a> ·
-  <a href="https://fornaxproject.github.io/agy-tg/ru/">Документация</a>
+  <a href="https://fornaxproject.github.io/agy-tg/ru/">Документация</a> ·
+  <a href="llms.txt">Для AI-агентов (<code>llms.txt</code>)</a>
 </p>
 
 </div>
@@ -145,7 +146,7 @@ sudo bash deploy/guest/install-guest.sh "$USER"
 
 - **Zero-Trust по умолчанию:** fail-closed RBAC, `sudoers` без wildcards, ядерная изоляция пользователя и mount namespace, ноль секретов в логах и Git.
 - **Прагматичность без брокеров:** `systemd --user` + SQLite WAL + опциональные SSH-бэкенды — без Redis, Postgres, `sshfs` и обязательного Docker.
-- **Вне скоупа:** `agy-tg` сфокусирован на Google Antigravity (`agy acp`) в Telegram. Для мульти-агентного Go-комбайна со встроенным Web UI, split-egress прокси и Git-синхронизацией см. родственный проект [**Fornax**](https://github.com/FornaxProject/fornax).
+- **Вне скоупа:** `agy-tg` сфокусирован на Google Antigravity (`agy acp`) в Telegram. Мультиагентный Go-комбайн со встроенным Web UI, split-egress прокси и Git-синхронизацией готовится к публикации в рамках [Fornax Project](https://github.com/FornaxProject) (*Fornax*, скоро).
 
 ---
 

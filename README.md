@@ -26,7 +26,8 @@
   <a href="#multi-user-isolation">Multi-User Sandbox</a> ·
   <a href="#resource-footprint">Benchmarks</a> ·
   <a href="#design-philosophy--non-goals">Philosophy</a> ·
-  <a href="https://fornaxproject.github.io/agy-tg/">Documentation</a>
+  <a href="https://fornaxproject.github.io/agy-tg/">Documentation</a> ·
+  <a href="llms.txt">AI Agents (<code>llms.txt</code>)</a>
 </p>
 
 </div>
@@ -145,7 +146,7 @@ Verified on cold-start installations across both **x86_64** (Debian 13 VM, 2–4
 
 - **Zero-Trust by default:** fail-closed RBAC, wildcard-free `sudoers`, OS-level user and mount-namespace boundaries, zero plaintext secrets in logs or Git.
 - **Zero-broker pragmatism:** `systemd --user` + SQLite WAL + optional direct/reverse SSH backends — no Redis, no Postgres, no `sshfs`, and no mandatory Docker daemon.
-- **Non-Goals:** `agy-tg` is intentionally focused on Google Antigravity (`agy acp`) over Telegram. For a multi-agent Go appliance with embedded Web UI, split-egress proxy, and Git workspace sync, see its sister project [**Fornax**](https://github.com/FornaxProject/fornax).
+- **Non-Goals:** `agy-tg` is intentionally focused on Google Antigravity (`agy acp`) over Telegram. A broader multi-agent Go appliance with embedded Web UI, split-egress proxy, and Git workspace sync is in development under the [Fornax Project](https://github.com/FornaxProject) umbrella (*Fornax*, upcoming).
 
 ---
 
