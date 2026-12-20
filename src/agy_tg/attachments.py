@@ -16,6 +16,7 @@ import structlog
 
 from agy_tg.config import Settings
 from agy_tg.i18n import t
+from agy_tg.image_norm import prepare_telegram_photo_preview
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.markup import InlineKeyboardBuilder
@@ -288,9 +289,33 @@ async def send_photo_bytes_batch(
     locale: str = "en",
 ) -> int:
     """Send 1..10 in-memory images as Telegram photo(s) with an optional Originals button."""
-    valid = [(name, raw) for name, raw in photos[:10] if 0 < len(raw) <= MAX_PHOTO_BYTES]
+    valid: list[tuple[str, bytes]] = []
+    fallback_docs: list[tuple[str, bytes]] = []
+    for name, raw in photos[:10]:
+        if not raw or len(raw) > MAX_DOC_BYTES:
+            continue
+        preview = await asyncio.to_thread(prepare_telegram_photo_preview, raw, name)
+        if preview is not None:
+            valid.append(preview)
+        else:
+            fallback_docs.append((name, raw))
+
+    sent_docs = 0
+    for doc_name, doc_raw in fallback_docs:
+        mid = await send_bytes_to_telegram(
+            client,
+            chat_id,
+            doc_name,
+            doc_raw,
+            thread_id=thread_id,
+            as_photo=False,
+            caption=doc_name,
+        )
+        if mid is not None:
+            sent_docs += 1
+
     if not valid:
-        return 0
+        return sent_docs
     btn_label = (
         t("artifacts.btn_originals_many", locale=locale, count=len(valid))
         if len(valid) > 1
@@ -315,7 +340,7 @@ async def send_photo_bytes_batch(
             caption=name,
             reply_markup=kb,
         )
-        return 1 if mid is not None else 0
+        return sent_docs + (1 if mid is not None else 0)
 
     media_items: list[dict[str, str]] = []
     files: dict[str, tuple[str, bytes, str]] = {}
@@ -348,7 +373,7 @@ async def send_photo_bytes_batch(
         if thread_id > 0:
             payload["message_thread_id"] = thread_id
         await client.call_method("sendMessage", payload)
-    return len(valid)
+    return sent_docs + len(valid)
 
 
 async def send_photo_batch(
@@ -366,9 +391,7 @@ async def send_photo_batch(
         try:
             if photo.is_symlink():
                 continue
-            raw_bytes = await asyncio.to_thread(
-                read_file_nofollow, photo, max_bytes=MAX_PHOTO_BYTES
-            )
+            raw_bytes = await asyncio.to_thread(read_file_nofollow, photo, max_bytes=MAX_DOC_BYTES)
         except (OSError, ValueError):
             log.warning("attachment_batch_read_skipped", path=photo.name)
             continue

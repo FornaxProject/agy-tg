@@ -419,3 +419,102 @@ async def test_meta_ui_tools_do_not_truncate_reply(tmp_path: Path) -> None:
     assert "Checking status..." not in final_reply
     assert "Deploy 0.11.0 succeeded on host 410." in final_reply
     assert "Waiting for your mobile check." in final_reply
+
+
+class _FailingAcp(_ScriptedAcp):
+    """ACP double that raises a scripted exception and records cancel() calls."""
+
+    def __init__(self, exc: Exception) -> None:
+        super().__init__([])
+        self._exc = exc
+        self.cancelled_sessions: list[str] = []
+
+    async def prompt(
+        self, session_id: str, blocks: list[dict[str, Any]], *, timeout: float = 3600.0
+    ) -> PromptResult:
+        _ = (session_id, blocks, timeout)
+        raise self._exc
+
+    async def cancel(self, session_id: str) -> None:
+        self.cancelled_sessions.append(session_id)
+
+
+@pytest.mark.asyncio
+async def test_turn_timeout_cancels_acp_and_reports_duration(tmp_path: Path) -> None:
+    cfg = _settings(tmp_path)
+    sent_owner: list[tuple[str, dict[str, Any]]] = []
+    acp_owner = _FailingAcp(TimeoutError())
+    async with (
+        httpx.AsyncClient(transport=_recorder(sent_owner)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        await run_agent_turn(
+            tg=tg,
+            acp=acp_owner,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_record(tmp_path),
+            project_label="💬 Chat",
+            blocks=[{"type": "text", "text": "long job"}],
+            ticker_interval_sec=0.0,
+            prompt_timeout=1800.0,
+            locale="ru",
+        )
+
+    assert acp_owner.cancelled_sessions == ["sid-q"]
+    owner_msg = [p["text"] for m, p in sent_owner if m == "sendMessage"][-1]
+    assert "30 мин" in owner_msg
+    assert "AGY_TG_OWNER_TURN_TIMEOUT_SEC" in owner_msg
+
+    sent_guest: list[tuple[str, dict[str, Any]]] = []
+    acp_guest = _FailingAcp(TimeoutError())
+    async with (
+        httpx.AsyncClient(transport=_recorder(sent_guest)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        await run_agent_turn(
+            tg=tg,
+            acp=acp_guest,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_record(tmp_path),
+            project_label="💬 Chat",
+            blocks=[{"type": "text", "text": "guest job"}],
+            ticker_interval_sec=0.0,
+            prompt_timeout=240.0,
+            is_guest=True,
+            locale="en",
+        )
+
+    assert acp_guest.cancelled_sessions == ["sid-q"]
+    guest_msg = [p["text"] for m, p in sent_guest if m == "sendMessage"][-1]
+    assert "4 min" in guest_msg
+    assert "AGY_TG_OWNER_TURN_TIMEOUT_SEC" not in guest_msg
+
+
+@pytest.mark.asyncio
+async def test_turn_error_falls_back_to_exception_class_name_when_empty(tmp_path: Path) -> None:
+    cfg = _settings(tmp_path)
+    sent: list[tuple[str, dict[str, Any]]] = []
+    acp = _FailingAcp(RuntimeError())
+    async with (
+        httpx.AsyncClient(transport=_recorder(sent)) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        await run_agent_turn(
+            tg=tg,
+            acp=acp,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=_record(tmp_path),
+            project_label="💬 Chat",
+            blocks=[{"type": "text", "text": "boom"}],
+            ticker_interval_sec=0.0,
+            locale="en",
+        )
+
+    err_msg = [p["text"] for m, p in sent if m == "sendMessage"][-1]
+    assert "<code>RuntimeError</code>" in err_msg

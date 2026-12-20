@@ -2,6 +2,18 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- **Configurable Owner Turn Timeout:** added `AGY_TG_OWNER_TURN_TIMEOUT_SEC` (default `3600`, `0` = unlimited) propagated to both normal turns and mid-turn steering.
+- **Inbound Photo Normalization & Originals (`Pillow` + `pillow-heif`):** EXIF auto-orientation, decompression-bomb cap (`40 MP`), smart `<= 2048px` Vision normalization preserving crisp PNG screenshots and `4:4:4` JPEG text clarity (including iPhone `HEIC/HEIF`, `BMP`, `TIFF`), plus saving every incoming photo original to disk so editing/crop/image-generator tools can access untouched files.
+- **Telegram Album Merging (`MediaGroupBuffer`):** coalesces `media_group_id` photo/document albums into a single ACP turn for both owner and guests instead of triggering steering spam or guest busy rejections.
+- **Outbound Photo Preview Safety:** compresses oversized (> 10 MB or `w + h > 10000`) generated images for Telegram `sendPhoto` previews while keeping full originals up to 20 MB behind the Originals button, and falls back to `sendDocument` for ultra-tall strips (> 20:1).
+
+### Fixed
+- **Timeout Diagnostics & Cleanup:** explicitly handled `TimeoutError` in `run_agent_turn` with `acp.cancel()` and localized timeout notices (including duration), and added `type(exc).__name__` fallback so exceptions with empty `str(exc)` never render blank `Agent error` cards.
+- **Attachment Scan Warnings & Polling Timeouts:** checked `is_auto_attachable_ref` ahead of `is_safe_path` in local delivery to eliminate false `attachment_blocked_or_missing` warnings on repository docs, and split `TelegramClient` `httpx.Timeout` (`connect=10s, read=45s, write=15s, pool=10s`) to reduce spurious `getUpdates` `ReadTimeout` noise.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added

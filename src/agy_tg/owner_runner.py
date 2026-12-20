@@ -33,6 +33,8 @@ async def submit_owner_prompt(
     text: str,
     photos: list[Any],
     document: dict[str, Any] | None = None,
+    extra_photos: list[dict[str, Any]] | None = None,
+    extra_documents: list[dict[str, Any]] | None = None,
     user_id: int | None = None,
 ) -> None:
     """Launch or steer an owner ACP turn on the session's execution host."""
@@ -67,6 +69,8 @@ async def submit_owner_prompt(
             text=text,
             photos=photos,
             document=document,
+            extra_photos=extra_photos,
+            extra_documents=extra_documents,
             upload_dir=ctrl.cfg.brain_root / rec.session_id / ".user_uploaded",
             upload_fn=upload_fn,
             locale=loc,
@@ -83,9 +87,12 @@ async def submit_owner_prompt(
         )
         return
     key = (chat_id, thread_id)
+    owner_timeout = float(max(0, ctrl.cfg.owner_turn_timeout_sec))
     backend.pool.touch_if_loaded(rec.session_id)
     if ctrl.is_turn_active(chat_id, thread_id, session_id=rec.session_id):
-        t_task = asyncio.create_task(steer_prompt(backend.acp, rec.session_id, blocks))
+        t_task = asyncio.create_task(
+            steer_prompt(backend.acp, rec.session_id, blocks, timeout=owner_timeout)
+        )
         ctrl._bg_tasks.add(t_task)
         t_task.add_done_callback(ctrl._bg_tasks.discard)
         await send_topic_message(
@@ -121,6 +128,7 @@ async def submit_owner_prompt(
                 blocks=blocks,
                 on_questions=_store_question,
                 on_register_originals=_register_originals,
+                prompt_timeout=owner_timeout,
                 on_auth_error=lambda: ctrl.notify_auth_error(
                     "admin" if rec.host_id == LOCAL_HOST_ID else f"admin:{rec.host_id}"
                 ),

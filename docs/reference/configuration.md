@@ -28,6 +28,7 @@ All settings use the `AGY_TG_` prefix and are loaded from `~/.config/agy-tg/env`
 | `AGY_TG_MAX_LIVE_WORKERS` | `2` | Maximum concurrent live ACP workers for owner |
 | `AGY_TG_MAX_TOTAL_WORKERS` | `2` | Combined live worker budget across owner and guest pools |
 | `AGY_TG_WORKER_IDLE_TTL_SEC` | `1800` | Evict idle ACP workers after this many seconds |
+| `AGY_TG_OWNER_TURN_TIMEOUT_SEC` | `3600` | Hard per-turn timeout for owner prompts in seconds (`0` = unlimited) |
 | `AGY_TG_QUOTA_WARN_PCT` | `15` | Background alert threshold for remaining account quota |
 
 ## Multi-User Guest Contour

@@ -292,3 +292,50 @@ async def test_deliver_turn_files_allows_generated_csv_in_chat_mode(tmp_path: Pa
 
     assert (imgs, docs, arts) == (0, 1, 0)
     assert "sendDocument" in methods
+
+
+@pytest.mark.asyncio
+async def test_deliver_turn_files_skips_non_attachable_refs_without_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _make_settings(tmp_path)
+    repo = tmp_path / "projects" / "app"
+    repo.mkdir(parents=True)
+    rec = SessionRecord(
+        chat_id=42,
+        thread_id=0,
+        session_id="sid-proj",
+        cwd=str(repo),
+        extra_dirs=(),
+        model="gemini-4-neon",
+        effort="high",
+        title="app",
+        updated_at="2026-12-20T00:00:00+00:00",
+        mode="project",
+    )
+    warnings: list[str] = []
+    import agy_tg.turn_delivery as td
+
+    monkeypatch.setattr(td.log, "warning", lambda event, **kw: warnings.append(str(event)))
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+            )
+        ) as http,
+        TelegramClient(cfg.bot_token, http_client=http) as tg,
+    ):
+        imgs, docs, arts = await deliver_turn_files(
+            tg=tg,
+            settings=cfg,
+            chat_id=42,
+            thread_id=0,
+            rec=rec,
+            final_text="See `/other/homelab/docs/hosts.md` and `/other/inventory/services.yaml`.",
+            created_artifacts={},
+            on_register_originals=None,
+        )
+
+    assert (imgs, docs, arts) == (0, 0, 0)
+    assert "attachment_blocked_or_missing" not in warnings

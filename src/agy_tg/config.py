@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     max_live_workers: int = 2
     worker_idle_ttl_sec: int = 1800
     worker_gc_interval_sec: int = 300
+    owner_turn_timeout_sec: int = 3600
     guest_enabled: bool = False
     guest_allow_sandbox_shell: bool = False
     guest_linux_user: str = "agy-guest"

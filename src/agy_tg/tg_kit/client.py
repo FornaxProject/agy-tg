@@ -72,29 +72,35 @@ class TelegramClient:
         *,
         proxy: str | None = None,
         http_client: httpx.AsyncClient | None = None,
-        timeout_seconds: float = 35.0,
+        timeout_seconds: float = 45.0,
         local_address: str | None = None,
         api_base: str = _TELEGRAM_API_BASE,
     ) -> None:
         self._token = token
         self._api_base = api_base.rstrip("/")
         self._owns_client = http_client is None
+        timeout = httpx.Timeout(
+            connect=min(10.0, timeout_seconds),
+            read=timeout_seconds,
+            write=min(15.0, timeout_seconds),
+            pool=min(10.0, timeout_seconds),
+        )
         if http_client is not None:
             self._client = http_client
         elif proxy and local_address:
             self._client = httpx.AsyncClient(
-                timeout=timeout_seconds,
+                timeout=timeout,
                 transport=httpx.AsyncHTTPTransport(proxy=proxy, local_address=local_address),
             )
         elif proxy:
-            self._client = httpx.AsyncClient(timeout=timeout_seconds, proxy=proxy)
+            self._client = httpx.AsyncClient(timeout=timeout, proxy=proxy)
         elif local_address:
             self._client = httpx.AsyncClient(
-                timeout=timeout_seconds,
+                timeout=timeout,
                 transport=httpx.AsyncHTTPTransport(local_address=local_address),
             )
         else:
-            self._client = httpx.AsyncClient(timeout=timeout_seconds)
+            self._client = httpx.AsyncClient(timeout=timeout)
 
     async def __aenter__(self) -> TelegramClient:
         return self

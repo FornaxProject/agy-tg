@@ -129,6 +129,8 @@ async def submit_guest_prompt(
     text: str,
     photos: list[Any],
     document: dict[str, Any] | None,
+    extra_photos: list[dict[str, Any]] | None = None,
+    extra_documents: list[dict[str, Any]] | None = None,
 ) -> None:
     """Queue and execute a guest prompt inside the isolated guest_acp FIFO slot."""
     loc = ctrl.locale_for(user_id)
@@ -208,6 +210,8 @@ async def submit_guest_prompt(
                     text=text,
                     photos=photos,
                     document=document,
+                    extra_photos=extra_photos,
+                    extra_documents=extra_documents,
                     upload_dir=ctrl.guest_user_dir(user_id) / ".uploads",
                     locale=loc,
                 )

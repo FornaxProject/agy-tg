@@ -301,7 +301,7 @@ class AcpClient:
             )
 
     async def prompt(
-        self, session_id: str, blocks: list[dict[str, Any]], *, timeout: float = 1800.0
+        self, session_id: str, blocks: list[dict[str, Any]], *, timeout: float = 3600.0
     ) -> PromptResult:
         await self.start()
         res = await self._request(
@@ -352,7 +352,7 @@ class AcpClient:
         self._pending[req_id] = fut
         try:
             await self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
-            msg = await asyncio.wait_for(fut, timeout=timeout)
+            msg = await fut if timeout <= 0 else await asyncio.wait_for(fut, timeout=timeout)
         finally:
             self._pending.pop(req_id, None)
         if "error" in msg:

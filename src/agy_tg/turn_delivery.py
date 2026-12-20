@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 
@@ -15,7 +17,6 @@ from agy_tg.artifacts import ArtifactInfo, discover_artifacts, render_artifact_c
 from agy_tg.attachments import (
     IMAGE_EXTS,
     MAX_DOC_BYTES,
-    MAX_PHOTO_BYTES,
     allowed_roots,
     extract_file_refs,
     guest_brain_root,
@@ -30,13 +31,13 @@ from agy_tg.attachments import (
 from agy_tg.config import Settings
 from agy_tg.host_types import HostTransport, session_allowed_roots
 from agy_tg.i18n import t
+from agy_tg.image_norm import is_supported_image, normalize_for_vision
 from agy_tg.render import download_telegram_file_bytes, send_topic_message
 from agy_tg.store import SessionRecord
 from agy_tg.tg_kit.client import TelegramClient
 
 log = structlog.get_logger(__name__)
 
-_INLINE_IMAGE_MIMES: frozenset[str] = frozenset({"image/jpeg", "image/png", "image/webp"})
 _STEP_ICON: dict[str, str] = {
     "done": "✅",
     "in_progress": "🔄",
@@ -86,6 +87,41 @@ def parse_artifact_meta(args: dict[str, Any]) -> tuple[Path, bool, bool, str] | 
     return (Path(str(raw_path)), user_facing, request_feedback, summary)
 
 
+@dataclass(frozen=True, slots=True)
+class InboundUpload:
+    """Result of downloading and optionally normalizing an inbound Telegram upload."""
+
+    kind: Literal["image", "file"]
+    saved_path: Path
+    mime: str
+    image_bytes: bytes | None = None
+
+
+async def save_uploaded_bytes(
+    dest_dir: Path,
+    raw_name: str,
+    raw: bytes,
+    *,
+    upload_fn: Callable[[str, bytes], Awaitable[str]] | None = None,
+) -> Path:
+    """Persist raw uploaded bytes locally or on a remote host via upload_fn."""
+    base_name = Path(raw_name or "upload.bin").name
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", base_name) or "upload.bin"
+    if upload_fn is not None:
+        return Path(await upload_fn(safe_name, raw))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / safe_name
+    if target.exists():
+        stem = target.stem
+        suffix = target.suffix
+        counter = 1
+        while (candidate := dest_dir / f"{stem}_{counter}{suffix}").exists():
+            counter += 1
+        target = candidate
+    await asyncio.to_thread(target.write_bytes, raw)
+    return target
+
+
 async def download_incoming_document(
     client: TelegramClient,
     settings: Settings,
@@ -94,8 +130,12 @@ async def download_incoming_document(
     *,
     upload_fn: Callable[[str, bytes], Awaitable[str]] | None = None,
     locale: str = "en",
-) -> tuple[str, bytes | Path, str]:
-    """Download an incoming Telegram document as inline image bytes or a saved file."""
+) -> InboundUpload:
+    """Download an incoming Telegram document, preserving the original on disk.
+
+    Supported images (JPEG, PNG, WebP, HEIC/HEIF, BMP, TIFF) are also EXIF-rotated
+    and downscaled for inline Vision blocks while keeping the untouched original on disk.
+    """
     file_id = str(doc.get("file_id", ""))
     file_size = int(doc.get("file_size", 0) or 0)
     if not file_id or file_size > MAX_DOC_BYTES:
@@ -111,24 +151,19 @@ async def download_incoming_document(
     except ValueError:
         raise ValueError(t("turn.file_too_large", locale=locale)) from None
     mime = str(doc.get("mime_type") or "application/octet-stream").lower()
-    if mime in _INLINE_IMAGE_MIMES and len(raw) <= MAX_PHOTO_BYTES:
-        return ("image", raw, mime)
-    raw_name = Path(str(doc.get("file_name") or "upload.bin")).name
-    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", raw_name) or "upload.bin"
-    if upload_fn is not None:
-        saved_path = await upload_fn(safe_name, raw)
-        return ("file", Path(saved_path), mime)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    target = dest_dir / safe_name
-    if target.exists():
-        stem = target.stem
-        suffix = target.suffix
-        counter = 1
-        while (candidate := dest_dir / f"{stem}_{counter}{suffix}").exists():
-            counter += 1
-        target = candidate
-    target.write_bytes(raw)
-    return ("file", target, mime)
+    raw_name = str(doc.get("file_name") or "upload.bin")
+    saved_path = await save_uploaded_bytes(dest_dir, raw_name, raw, upload_fn=upload_fn)
+    if is_supported_image(mime, raw_name):
+        try:
+            norm_bytes, norm_mime = await asyncio.to_thread(
+                normalize_for_vision, raw, mime=mime, from_telegram_photo=False
+            )
+            return InboundUpload(
+                kind="image", saved_path=saved_path, mime=norm_mime, image_bytes=norm_bytes
+            )
+        except ValueError:
+            log.warning("inbound_image_normalize_fallback_file", filename=raw_name, mime=mime)
+    return InboundUpload(kind="file", saved_path=saved_path, mime=mime)
 
 
 async def _deliver_via_transport(
@@ -201,7 +236,7 @@ async def _deliver_via_transport(
         for sf in images[:10]:
             try:
                 raw_img = await transport.read_file(
-                    sf.path, allowed_roots=roots, max_bytes=MAX_PHOTO_BYTES
+                    sf.path, allowed_roots=roots, max_bytes=MAX_DOC_BYTES
                 )
             except Exception:
                 log.warning("remote_image_read_skipped", host_id=transport.host_id, path=sf.name)
@@ -311,6 +346,10 @@ async def deliver_turn_files(
     seen: set[Path] = set()
 
     def _add(cand: Path, *, explicit: bool = False) -> None:
+        if not explicit and not is_auto_attachable_ref(
+            cand, brain_session_dir=brain_dir, mode=rec.mode
+        ):
+            return
         safe = is_safe_path(cand, roots)
         if safe is None:
             log.warning("attachment_blocked_or_missing", candidate=str(cand))

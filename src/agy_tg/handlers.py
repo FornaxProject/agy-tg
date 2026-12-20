@@ -24,6 +24,7 @@ from agy_tg.guest_runner import submit_guest_prompt
 from agy_tg.host_registry import HostBackend, HostRegistry, TransportFactory
 from agy_tg.host_types import LOCAL_HOST_ID
 from agy_tg.i18n import normalize_locale, t
+from agy_tg.media_group import MediaGroupBuffer
 from agy_tg.oauth_flow import OAuthLoginManager
 from agy_tg.owner_runner import submit_owner_prompt
 from agy_tg.project_blank import ProjectDraft
@@ -64,6 +65,7 @@ class BridgeController:
         voice: VoiceTranscriber | None = None,
         hosts: HostRegistry | None = None,
         ssh_transport_factory: TransportFactory | None = None,
+        media_group_debounce_sec: float = 0.7,
     ) -> None:
         self.cfg, self.tg, self.acp, self.guest_acp = settings, client, acp, guest_acp
         self.store, self._policy = store, policy
@@ -114,11 +116,21 @@ class BridgeController:
         self.project_index: list[str] = []
         self.drafts: dict[tuple[int, int], ProjectDraft] = {}
         self.pending_prompts: dict[
-            tuple[int, int], tuple[str, list[Any], dict[str, Any] | None]
+            tuple[int, int],
+            tuple[
+                str,
+                list[Any],
+                dict[str, Any] | None,
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+            ],
         ] = {}
         self.active_questions: dict[tuple[int, int], QuestionSession] = {}
         self.original_batches: dict[str, tuple[int, str, list[str]]] = {}
         self._batch_seq = 0
+        self._media_groups = MediaGroupBuffer(
+            self._dispatch_message_content, debounce_sec=media_group_debounce_sec
+        )
 
     @property
     def worker_pool(self) -> WorkerPool:
@@ -281,6 +293,7 @@ class BridgeController:
 
     async def shutdown(self) -> None:
         """Cancel and await all active turns, background tasks, and pending OAuth logins."""
+        await self._media_groups.close()
         pending: list[asyncio.Task[None]] = [
             t_item
             for t_item in (*self._active_turns.values(), *self._bg_tasks)
@@ -535,6 +548,16 @@ class BridgeController:
         doc: dict[str, Any] | None = (
             raw_d if isinstance(raw_d := msg.get("document"), dict) else None
         )
+        media_group_id = msg.get("media_group_id")
+        if isinstance(media_group_id, str) and media_group_id and (photos or doc is not None):
+            self._media_groups.add(
+                actor=actor,
+                media_group_id=media_group_id,
+                text=text,
+                photos=photos,
+                document=doc,
+            )
+            return
         if extract_voice_payload(msg) is not None:
             vkey = (chat_id, thread_id)
             if vkey in self._active_voice:
@@ -565,13 +588,14 @@ class BridgeController:
         text: str,
         photos: list[Any],
         doc: dict[str, Any] | None,
+        extra_photos: list[dict[str, Any]] | None = None,
+        extra_documents: list[dict[str, Any]] | None = None,
     ) -> None:
         chat_id, thread_id, uid = actor.chat_id, actor.thread_id, actor.user_id
         is_owner = self.auth.is_owner(uid)
-        if (
-            not photos
-            and doc is None
-            and await dispatch_reply_button(self, chat_id, thread_id, text, user_id=uid)
+        has_media = bool(photos or doc is not None or extra_photos or extra_documents)
+        if not has_media and await dispatch_reply_button(
+            self, chat_id, thread_id, text, user_id=uid
         ):
             return
         if text.startswith("/"):
@@ -581,21 +605,36 @@ class BridgeController:
                 self, chat_id, thread_id, cmd, text[len(head) :].strip(), user_id=uid
             ):
                 return
-        if text and not photos and doc is None:
+        if text and not has_media:
             if await dispatch_question_custom_input(self, chat_id, thread_id, text, user_id=uid):
                 return
             if is_owner and await dispatch_draft_input(self, chat_id, thread_id, text, user_id=uid):
                 return
-        if text or photos or doc is not None:
+        if text or has_media:
             self.active_questions.pop((chat_id, thread_id), None)
             if is_owner and self.store.get(chat_id, thread_id) is None:
-                self.pending_prompts[(chat_id, thread_id)] = (text, photos, doc)
+                self.pending_prompts[(chat_id, thread_id)] = (
+                    text,
+                    photos,
+                    doc,
+                    list(extra_photos or ()),
+                    list(extra_documents or ()),
+                )
                 screen = render_unassigned_prompt(
-                    text, has_photo=bool(photos or doc), locale=self.locale_for(uid)
+                    text, has_photo=has_media, locale=self.locale_for(uid)
                 )
                 await self.send_screen(chat_id, thread_id, screen)
                 return
-            await self.submit_prompt(chat_id, thread_id, text, photos, document=doc, user_id=uid)
+            await self.submit_prompt(
+                chat_id,
+                thread_id,
+                text,
+                photos,
+                document=doc,
+                extra_photos=extra_photos,
+                extra_documents=extra_documents,
+                user_id=uid,
+            )
 
     # -- Session lifecycle delegates --
     def resolve_model_effort_for_user(
@@ -667,7 +706,14 @@ class BridgeController:
     ) -> None:
         if (pending := self.pending_prompts.pop((chat_id, thread_id), None)) is not None:
             await self.submit_prompt(
-                chat_id, thread_id, pending[0], pending[1], document=pending[2], user_id=user_id
+                chat_id,
+                thread_id,
+                pending[0],
+                pending[1],
+                document=pending[2],
+                extra_photos=pending[3],
+                extra_documents=pending[4],
+                user_id=user_id,
             )
 
     async def cancel_turn(
@@ -723,6 +769,8 @@ class BridgeController:
         photos: list[Any],
         *,
         document: dict[str, Any] | None = None,
+        extra_photos: list[dict[str, Any]] | None = None,
+        extra_documents: list[dict[str, Any]] | None = None,
         user_id: int | None = None,
     ) -> None:
         if self.is_guest_user(user_id) and user_id is not None:
@@ -734,6 +782,8 @@ class BridgeController:
                 text=text,
                 photos=photos,
                 document=document,
+                extra_photos=extra_photos,
+                extra_documents=extra_documents,
             )
             return
         await submit_owner_prompt(
@@ -743,5 +793,7 @@ class BridgeController:
             text=text,
             photos=photos,
             document=document,
+            extra_photos=extra_photos,
+            extra_documents=extra_documents,
             user_id=user_id,
         )

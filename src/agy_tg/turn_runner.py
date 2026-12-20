@@ -15,10 +15,12 @@ import structlog
 
 from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import PromptResult
+from agy_tg.attachments import MAX_PHOTO_BYTES
 from agy_tg.auth import scrub_sensitive_text
 from agy_tg.config import Settings
 from agy_tg.host_types import HostTransport
 from agy_tg.i18n import t
+from agy_tg.image_norm import normalize_for_vision
 from agy_tg.oauth_flow import is_auth_error
 from agy_tg.questions import (
     QuestionItem,
@@ -28,7 +30,7 @@ from agy_tg.questions import (
 )
 from agy_tg.render import (
     delete_message_safe,
-    download_telegram_file_b64,
+    download_telegram_file_bytes,
     edit_message_safe,
     render_status_html,
     send_markdown_reply,
@@ -44,6 +46,7 @@ from agy_tg.turn_delivery import (
     extract_tool_args,
     parse_artifact_meta,
     parse_steps_checklist,
+    save_uploaded_bytes,
 )
 
 log = structlog.get_logger(__name__)
@@ -60,50 +63,119 @@ async def build_prompt_blocks(
     text: str,
     photos: list[Any],
     document: dict[str, Any] | None = None,
+    extra_photos: list[dict[str, Any]] | None = None,
+    extra_documents: list[dict[str, Any]] | None = None,
     upload_dir: Path | None = None,
     upload_fn: Callable[[str, bytes], Awaitable[str]] | None = None,
     locale: str = "en",
 ) -> list[dict[str, Any]]:
-    """Convert Telegram text, optional photo, and optional document into ACP blocks."""
+    """Convert Telegram text, photo(s), and document(s) into normalized ACP blocks."""
     blocks: list[dict[str, Any]] = []
     if text:
         blocks.append({"type": "text", "text": text})
+    target_dir = upload_dir or (settings.scratch_dir / "uploads")
+
+    photo_items: list[dict[str, Any]] = []
     if photos:
         best = photos[-1]
         if isinstance(best, dict) and isinstance(best.get("file_id"), str):
-            b64 = await download_telegram_file_b64(
-                client, settings.bot_token.get_secret_value(), best["file_id"], proxy=settings.proxy
-            )
-            blocks.append({"type": "image", "data": b64, "mimeType": "image/jpeg"})
-    if document is not None:
-        target_dir = upload_dir or (settings.scratch_dir / "uploads")
-        kind, payload, mime = await download_incoming_document(
-            client, settings, document, target_dir, upload_fn=upload_fn, locale=locale
+            photo_items.append(best)
+    if extra_photos:
+        photo_items.extend(
+            item
+            for item in extra_photos
+            if isinstance(item, dict) and isinstance(item.get("file_id"), str)
         )
-        if kind == "image" and isinstance(payload, bytes):
+
+    for idx, photo_item in enumerate(photo_items, start=1):
+        raw = await download_telegram_file_bytes(
+            client,
+            settings.bot_token.get_secret_value(),
+            str(photo_item["file_id"]),
+            proxy=settings.proxy,
+            max_bytes=MAX_PHOTO_BYTES,
+        )
+        uid_tag = str(photo_item.get("file_unique_id") or idx)
+        saved_path = await save_uploaded_bytes(
+            target_dir, f"photo_{uid_tag}.jpg", raw, upload_fn=upload_fn
+        )
+        norm_bytes, norm_mime = await asyncio.to_thread(
+            normalize_for_vision, raw, mime="image/jpeg", from_telegram_photo=True
+        )
+        blocks.append(
+            {
+                "type": "image",
+                "data": base64.b64encode(norm_bytes).decode("ascii"),
+                "mimeType": norm_mime,
+            }
+        )
+        blocks.append(
+            {
+                "type": "text",
+                "text": t("turn.user_sent_image", locale=locale, payload=saved_path),
+            }
+        )
+
+    doc_items: list[dict[str, Any]] = []
+    if document is not None:
+        doc_items.append(document)
+    if extra_documents:
+        doc_items.extend(extra_documents)
+
+    for doc_item in doc_items:
+        uploaded = await download_incoming_document(
+            client, settings, doc_item, target_dir, upload_fn=upload_fn, locale=locale
+        )
+        if uploaded.kind == "image" and uploaded.image_bytes is not None:
             blocks.append(
                 {
                     "type": "image",
-                    "data": base64.b64encode(payload).decode("ascii"),
-                    "mimeType": mime,
+                    "data": base64.b64encode(uploaded.image_bytes).decode("ascii"),
+                    "mimeType": uploaded.mime,
                 }
             )
-        elif isinstance(payload, Path):
             blocks.append(
                 {
                     "type": "text",
-                    "text": t("turn.user_sent_file", locale=locale, payload=payload, mime=mime),
+                    "text": t("turn.user_sent_image", locale=locale, payload=uploaded.saved_path),
+                }
+            )
+        else:
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": t(
+                        "turn.user_sent_file",
+                        locale=locale,
+                        payload=uploaded.saved_path,
+                        mime=uploaded.mime,
+                    ),
                 }
             )
     return blocks
 
 
-async def steer_prompt(acp: AcpClient, session_id: str, blocks: list[dict[str, Any]]) -> None:
+async def steer_prompt(
+    acp: AcpClient,
+    session_id: str,
+    blocks: list[dict[str, Any]],
+    *,
+    timeout: float = 3600.0,
+) -> None:
     """Send mid-turn steering input without interrupting the main status loop."""
     try:
-        await acp.prompt(session_id, blocks)
+        await acp.prompt(session_id, blocks, timeout=timeout)
     except Exception:
         log.exception("acp_steer_error", session_id=session_id)
+
+
+def _format_timeout_duration(seconds: float, *, locale: str) -> str:
+    if seconds <= 0:
+        return t("turn.duration_sec", locale=locale, value=0)
+    rounded = round(seconds)
+    if rounded >= 60 and rounded % 60 == 0:
+        return t("turn.duration_min", locale=locale, value=rounded // 60)
+    return t("turn.duration_sec", locale=locale, value=rounded)
 
 
 def _is_acp_question_fallback(text: str, questions: list[QuestionItem]) -> bool:
@@ -126,7 +198,7 @@ async def run_agent_turn(
     ticker_interval_sec: float | None = None,
     on_questions: Callable[[QuestionSession], None] | None = None,
     on_register_originals: Callable[[list[Path]], str] | None = None,
-    prompt_timeout: float = 1800.0,
+    prompt_timeout: float = 3600.0,
     on_turn_finished: Callable[[PromptResult | None], Awaitable[None]] | None = None,
     on_auth_error: Callable[[], Awaitable[None]] | None = None,
     transport: HostTransport | None = None,
@@ -415,6 +487,17 @@ async def run_agent_turn(
         if status_id is not None:
             await delete_message_safe(tg, chat_id, status_id)
         raise
+    except TimeoutError:
+        log.warning("turn_timed_out", session_id=rec.session_id, timeout_sec=prompt_timeout)
+        with contextlib.suppress(Exception):
+            await acp.cancel(rec.session_id)
+        if status_id is not None:
+            await delete_message_safe(tg, chat_id, status_id)
+        duration = _format_timeout_duration(prompt_timeout, locale=locale)
+        timeout_key = "turn.guest_timeout" if is_guest else "turn.owner_timeout"
+        await send_topic_message(
+            tg, chat_id, t(timeout_key, locale=locale, duration=duration), thread_id=thread_id
+        )
     except Exception as exc:
         log.exception("turn_failed", session_id=rec.session_id)
         if status_id is not None:
@@ -422,7 +505,8 @@ async def run_agent_turn(
         if is_guest:
             err_body = t("turn.guest_agent_error", locale=locale)
         else:
-            safe_err = scrub_sensitive_text(str(exc))[:500]
+            raw_err = str(exc).strip() or type(exc).__name__
+            safe_err = scrub_sensitive_text(raw_err)[:500]
             err_body = (
                 f"{t('turn.agent_error_title', locale=locale)}\n\n"
                 f"<code>{escape_html(safe_err)}</code>"
