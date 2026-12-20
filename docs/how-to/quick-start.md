@@ -11,7 +11,16 @@ description: Install and run agy-tg on Linux in two minutes with zero-config own
 - Authenticated Google Antigravity CLI (`~/.local/bin/agy`)
 - Telegram Bot API token from `@BotFather`
 
-## 1. Clone and Install
+## 1. Install `agy-tg`
+
+### Option A — 1-Command Install from PyPI (`uv tool`)
+
+```bash
+uv tool install agy-tg                 # core (~130 MB RAM idle)
+# uv tool install 'agy-tg[voice]'      # optional: faster-whisper local voice STT
+```
+
+### Option B — From Source (`git clone`)
 
 ```bash
 git clone https://github.com/FornaxProject/agy-tg.git
@@ -19,6 +28,10 @@ cd agy-tg
 uv sync                 # core install (~130 MB RAM idle)
 # uv sync --extra voice # optional: faster-whisper local voice STT
 ```
+
+### Option C — Signed Docker Image (`ghcr.io/fornaxproject/agy-tg`)
+
+See `deploy/docker/docker-compose.yml` (owner bridge + remote SSH hosts; note that Bubblewrap guest isolation requires a native Linux host).
 
 ## 2. Configure Environment (`agy-tg init`)
 

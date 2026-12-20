@@ -1,0 +1,15 @@
+.git
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+docs/
+tests/
+assets/
+dist/
+*.db
+*.sqlite3
+.env
+.sops.yaml

@@ -76,10 +76,28 @@ def test_update_ui_escapes_html_and_hides_apply_for_package() -> None:
     assert "<script>" not in txt_git
     assert any("v:ask:v1.4.0" in str(row) for row in kb_git["inline_keyboard"])
 
-    _, kb_pkg = render_update_screen(
+    _, kb_pkg_ok = render_update_screen(
         res, install_kind="package", active_turns=0, allow_self_apply=True, locale="en"
     )
-    assert not any("v:ask:" in str(row) for row in kb_pkg["inline_keyboard"])
+    assert any("v:ask:v1.4.0" in str(row) for row in kb_pkg_ok["inline_keyboard"])
+
+    unverified = UpdateCheckResult(
+        "1.3.0",
+        ReleaseInfo(
+            tag_name="v1.4.0",
+            name="v1.4.0",
+            html_url="",
+            published_at="",
+            notes_excerpt="",
+            has_verified_assets=False,
+        ),
+        True,
+        "2026-12-20T12:00:00+00:00",
+    )
+    _, kb_pkg_no = render_update_screen(
+        unverified, install_kind="package", active_turns=0, allow_self_apply=True, locale="en"
+    )
+    assert not any("v:ask:" in str(row) for row in kb_pkg_no["inline_keyboard"])
 
     alert_txt, alert_kb = render_release_alert(
         res, install_kind="git_checkout", allow_self_apply=True, locale="ru"

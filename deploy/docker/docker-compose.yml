@@ -1,0 +1,28 @@
+# Example Docker Compose deployment for FornaxProject/agy-tg
+# Note: Bubblewrap multi-user guest isolation (`AGY_TG_GUEST_ENABLED=true`) requires a native Linux host.
+# Inside containers, keep AGY_TG_GUEST_ENABLED=false and use owner workspaces (local mounted agy + remote SSH hosts).
+
+services:
+  agy-tg:
+    image: ghcr.io/fornaxproject/agy-tg:latest
+    # Or build locally:
+    # build:
+    #   context: ../..
+    #   args:
+    #     INSTALL_VOICE: "false"
+    container_name: agy-tg
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ${HOME}/.config/agy-tg/env
+    environment:
+      AGY_TG_GUEST_ENABLED: "false"
+      AGY_TG_UPDATE_ALLOW_SELF_APPLY: "false"
+    volumes:
+      - ${HOME}/.config/agy-tg:/home/agy/.config/agy-tg:ro
+      - ${HOME}/.local/share/agy-tg:/home/agy/.local/share/agy-tg
+      - ${HOME}/.gemini:/home/agy/.gemini
+      - ${HOME}/.local/bin/agy:/home/agy/.local/bin/agy:ro
+      - ${HOME}/.ssh:/home/agy/.ssh:ro
+      - ${HOME}/projects:/home/agy/projects

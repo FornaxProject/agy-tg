@@ -135,6 +135,7 @@ async def submit_owner_prompt(
                 transport=backend.transport,
                 host_badge=ctrl.host_badge(rec.host_id),
                 locale=loc,
+                store=ctrl.store,
             )
 
     task = asyncio.create_task(_run_tracked())

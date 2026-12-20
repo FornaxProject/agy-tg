@@ -34,6 +34,20 @@ class SessionRecord:
     host_id: str = "local"
 
 
+@dataclass(frozen=True, slots=True)
+class InFlightTurn:
+    """Persisted status-card coordinates for an active turn so crashes/OOMs can recover cleanly."""
+
+    chat_id: int
+    thread_id: int
+    message_id: int
+    session_id: str
+    host_id: str
+    label: str
+    locale: str
+    started_at: str
+
+
 class SessionStore:
     """Thin synchronous SQLite store (single-owner bot, WAL mode)."""
 
@@ -91,6 +105,21 @@ class SessionStore:
                 host_id TEXT NOT NULL DEFAULT 'local',
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (chat_id, thread_id)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS in_flight_turns (
+                chat_id INTEGER NOT NULL,
+                thread_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                session_id TEXT NOT NULL,
+                host_id TEXT NOT NULL DEFAULT 'local',
+                label TEXT NOT NULL DEFAULT '',
+                locale TEXT NOT NULL DEFAULT 'en',
+                started_at TEXT NOT NULL,
+                PRIMARY KEY (chat_id, thread_id, message_id)
             )
             """
         )
@@ -367,6 +396,67 @@ class SessionStore:
                 (limit,),
             ).fetchall()
         return [self._to_record(r) for r in rows]
+
+    def record_in_flight(
+        self,
+        *,
+        chat_id: int,
+        thread_id: int,
+        message_id: int,
+        session_id: str,
+        host_id: str = "local",
+        label: str = "",
+        locale: str = "en",
+    ) -> None:
+        """Persist an active turn's status message for crash/restart recovery."""
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        self._conn.execute(
+            """
+            INSERT INTO in_flight_turns
+                (chat_id, thread_id, message_id, session_id, host_id, label, locale, started_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id, thread_id, message_id) DO UPDATE SET
+                session_id=excluded.session_id,
+                host_id=excluded.host_id,
+                label=excluded.label,
+                locale=excluded.locale,
+                started_at=excluded.started_at
+            """,
+            (chat_id, thread_id, message_id, session_id, host_id, label, locale, now),
+        )
+        self._conn.commit()
+
+    def clear_in_flight(self, chat_id: int, thread_id: int, message_id: int) -> None:
+        """Remove a completed/cancelled turn from `in_flight_turns`."""
+        self._conn.execute(
+            "DELETE FROM in_flight_turns WHERE chat_id = ? AND thread_id = ? AND message_id = ?",
+            (chat_id, thread_id, message_id),
+        )
+        self._conn.commit()
+
+    def pop_all_in_flight(self) -> list[InFlightTurn]:
+        """Atomically fetch and clear all stale in-flight turns left from a prior crash/restart."""
+        rows = self._conn.execute(
+            "SELECT chat_id, thread_id, message_id, session_id, host_id, label, locale, started_at "
+            "FROM in_flight_turns ORDER BY started_at ASC"
+        ).fetchall()
+        items = [
+            InFlightTurn(
+                chat_id=int(r[0]),
+                thread_id=int(r[1]),
+                message_id=int(r[2]),
+                session_id=str(r[3]),
+                host_id=str(r[4]),
+                label=str(r[5]),
+                locale=str(r[6]),
+                started_at=str(r[7]),
+            )
+            for r in rows
+        ]
+        if items:
+            self._conn.execute("DELETE FROM in_flight_turns")
+            self._conn.commit()
+        return items
 
     @staticmethod
     def _to_record(row: tuple[object, ...]) -> SessionRecord:

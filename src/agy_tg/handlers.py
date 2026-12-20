@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
@@ -156,6 +157,7 @@ class BridgeController:
             restart_service_fn if restart_service_fn is not None else default_restart_service
         )
         self.update_restart_delay_sec: float = 0.5
+        self.started_monotonic: float = time.monotonic()
 
     def total_active_tasks(self) -> int:
         """Return total count of currently running turns (all hosts/guests) and voice tasks."""

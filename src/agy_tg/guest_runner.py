@@ -265,6 +265,7 @@ async def submit_guest_prompt(
                     on_auth_error=lambda: ctrl.notify_auth_error("guest"),
                     is_guest=True,
                     locale=loc,
+                    store=ctrl.store,
                 )
                 gpool.touch_if_loaded(rec.session_id)
         except (RuntimeError, ValueError) as exc:

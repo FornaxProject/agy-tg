@@ -46,12 +46,12 @@
 ### 1. Install & Configure
 
 ```bash
-git clone https://github.com/FornaxProject/agy-tg.git
-cd agy-tg
-uv sync                 # core install (~130 MB idle)
-# uv sync --extra voice # optional: local faster-whisper STT (small int8)
+# 1-command install from PyPI (recommended):
+uv tool install agy-tg                 # or: uv tool install 'agy-tg[voice]'
+agy-tg init                            # guided setup: writes ~/.config/agy-tg/env (0600) & runs doctor
 
-uv run agy-tg init      # guided setup: writes ~/.config/agy-tg/env (0600) & runs doctor
+# Or from source checkout (also supports Docker: deploy/docker/docker-compose.yml):
+# git clone https://github.com/FornaxProject/agy-tg.git && cd agy-tg && uv sync && uv run agy-tg init
 ```
 
 ### 2. Preflight Check, Service Setup & Zero-Config Owner Claim

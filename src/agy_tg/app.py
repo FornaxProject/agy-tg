@@ -18,7 +18,7 @@ from agy_tg.handlers import BridgeController
 from agy_tg.i18n import normalize_locale, t
 from agy_tg.permission_guard import GuestPermissionGuard
 from agy_tg.quota import QuotaRow, fetch_quota_cmd, format_quota_html
-from agy_tg.render import send_topic_message
+from agy_tg.render import edit_message_safe, send_topic_message
 from agy_tg.resources import open_bundled_profile
 from agy_tg.store import SessionStore
 from agy_tg.tg_kit.access import AccessPolicy
@@ -160,6 +160,28 @@ async def _worker_gc_loop(
             await controller.reap_idle_workers()
         except Exception:
             log.exception("worker_gc_failed")
+
+
+async def _recover_interrupted_turns(tg: TelegramClient, store: SessionStore) -> int:
+    """Mark any stale in-flight progress cards left behind by a crash/restart."""
+    stale = store.pop_all_in_flight()
+    for item in stale:
+        msg = t(
+            "turn.interrupted_by_restart",
+            locale=normalize_locale(item.locale),
+            label=escape_html(item.label or item.session_id),
+        )
+        with contextlib.suppress(TelegramApiError):
+            await edit_message_safe(
+                tg,
+                item.chat_id,
+                item.message_id,
+                msg,
+                reply_markup={"inline_keyboard": []},
+            )
+    if stale:
+        log.info("in_flight_turns_recovered", count=len(stale))
+    return len(stale)
 
 
 async def _notify_pending_update(cfg: Settings, tg: TelegramClient, auth: AuthManager) -> None:
@@ -363,6 +385,7 @@ async def run() -> None:
                 loop.add_signal_handler(
                     signal.SIGHUP, lambda: controller.spawn_bg_task(_on_sighup())
                 )
+        await _recover_interrupted_turns(tg, store)
         await _notify_pending_update(cfg, tg, auth)
         watchdog = asyncio.create_task(_quota_watchdog(cfg, tg, auth, controller, stop_event))
         update_task = (

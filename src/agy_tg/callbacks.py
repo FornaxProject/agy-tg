@@ -22,6 +22,7 @@ from agy_tg.i18n import t
 from agy_tg.pinned_status import refresh_pinned_status, toggle_pinned_status
 from agy_tg.questions import CB_QUESTION, handle_question_callback
 from agy_tg.render import send_topic_message
+from agy_tg.status_ui import build_status_screen
 from agy_tg.tg_kit.client import TelegramApiError
 from agy_tg.tg_kit.markup import escape_html
 from agy_tg.turn_runner import CB_STOP
@@ -48,7 +49,7 @@ log = structlog.get_logger(__name__)
 
 
 _OWNER_ONLY_NAV: frozenset[str] = frozenset(
-    {"blank", "proj", "model", "effort", "agent_start", "qcmd", "pin"}
+    {"blank", "proj", "model", "effort", "agent_start", "qcmd", "pin", "status"}
 )
 _QUICK_COMMANDS: dict[str, str] = {
     "plan": "/plan",
@@ -82,6 +83,13 @@ async def _handle_nav(
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("callbacks.refreshed", locale=loc) if action == "refresh" else ""
         )
+        return
+
+    if action == "status":
+        ctrl.cancel_draft_input(chat_id, thread_id)
+        text, kb = build_status_screen(ctrl, user_id=actor_uid)
+        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("callbacks.refreshed", locale=loc))
         return
 
     if action == "chat":

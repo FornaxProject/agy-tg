@@ -22,6 +22,7 @@ const enSidebar = [
       { text: 'ADR-0002: Multi-Host Backends', link: '/adr/0002-multi-host-backends' },
       { text: 'ADR-0003: Self-Update & Resources', link: '/adr/0003-self-update' },
       { text: 'ADR-0004: Multi-Host Lifecycle & Cross-Platform', link: '/adr/0004-multi-host-lifecycle-and-cross-platform' },
+      { text: 'ADR-0005: /status, Recovery & PyPI/GHCR', link: '/adr/0005-status-recovery-and-oss-distribution' },
     ],
   },
   {
@@ -61,6 +62,7 @@ const ruSidebar = [
       { text: 'ADR-0002: Мультихост-бэкенды (EN)', link: '/adr/0002-multi-host-backends' },
       { text: 'ADR-0003: Самообновление (EN)', link: '/adr/0003-self-update' },
       { text: 'ADR-0004: Жизненный цикл хостов и macOS/WSL (EN)', link: '/adr/0004-multi-host-lifecycle-and-cross-platform' },
+      { text: 'ADR-0005: /status, восстановление и PyPI/GHCR (EN)', link: '/adr/0005-status-recovery-and-oss-distribution' },
     ],
   },
   {

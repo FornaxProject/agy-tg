@@ -18,6 +18,7 @@ from agy_tg.updater_apply import (
     trigger_systemd_restart,
     write_pending_update,
 )
+from agy_tg.updater_pkg import apply_package_update
 from agy_tg.updater_ui import render_apply_result, render_update_confirm, render_update_screen
 from agy_tg.version import detect_install_kind, is_strict_release_tag, resolve_version
 
@@ -185,8 +186,15 @@ async def handle_update_callback(
 
 
 async def default_apply_update(ctrl: BridgeController, tag: str) -> ApplyResult:
-    """Default production apply hook wired into BridgeController."""
-    return await apply_git_update(tag, db_path=ctrl.cfg.db_path)
+    """Default production apply hook selecting git checkout vs SHA-256 verified wheel upgrade."""
+    if detect_install_kind() == "git_checkout":
+        return await apply_git_update(tag, db_path=ctrl.cfg.db_path)
+    return await apply_package_update(
+        tag,
+        repo=ctrl.cfg.update_repo,
+        db_path=ctrl.cfg.db_path,
+        proxy=ctrl.cfg.proxy,
+    )
 
 
 async def default_restart_service(unit: str) -> tuple[bool, str]:

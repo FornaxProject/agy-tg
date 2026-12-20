@@ -13,6 +13,7 @@ PROJECT_GROUPS: tuple[str, ...] = ()
 
 _OWNER_COMMAND_NAMES: tuple[str, ...] = (
     "start",
+    "status",
     "chat",
     "blank",
     "new",

@@ -4,8 +4,9 @@
 
 ## Quick Commands
 
-- Install core: `uv sync`
-- Install with local voice STT: `uv sync --extra voice`
+- Install from PyPI (1 command): `uv tool install agy-tg` (or `uv tool install 'agy-tg[voice]'`)
+- Install from source: `uv sync` (or `uv sync --extra voice`)
+- Docker image: `ghcr.io/fornaxproject/agy-tg:latest` (`deploy/docker/docker-compose.yml`)
 - Guided first-run setup: `uv run agy-tg init` (or `--non-interactive --token ...`)
 - Non-interactive preflight check: `uv run agy-tg doctor --json`
 - Install user service (systemd on Linux/WSL, launchd on macOS): `uv run agy-tg setup-service --install`

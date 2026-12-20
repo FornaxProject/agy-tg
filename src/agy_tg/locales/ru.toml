@@ -270,6 +270,7 @@ callout_important = "❗ <b>Важно</b>"
 callout_warning = "⚠️ <b>Предупреждение</b>"
 callout_caution = "🚨 <b>Осторожно</b>"
 image_alt = "изображение"
+interrupted_by_restart = "⚠️ <b>Ход прерван перезапуском службы</b>\n<code>{label}</code>\n<i>Отправьте сообщение повторно, если нужно продолжить.</i>"
 
 [quota]
 day_today = "сегодня"
@@ -318,6 +319,7 @@ busy_slots_err = "Все слоты агента заняты активными
 
 [commands]
 cmd_start = "Главное меню"
+cmd_status = "Состояние системы, хостов и RAM"
 cmd_chat = "Просто чат без проекта"
 cmd_blank = "Создать проект-бланк"
 cmd_new = "Новая сессия и выбор проекта"
@@ -349,6 +351,7 @@ owner_help = """🚀 <b>Antigravity · агент</b>
 
 <b>Команды (если удобнее текстом):</b>
 • /start — главное меню и быстрая панель
+• /status — состояние системы, хостов, RAM и голоса
 • /chat — просто чат без привязки к проекту
 • /blank — мастер «Проект-бланк» с референсами
 • /new <code>[проект] [ref:ориентир]</code> — выбор или смена проекта
@@ -472,3 +475,19 @@ toast_check_err = "Ошибка проверки: {err}"
 toast_disabled = "Самообновление отключено в конфиге"
 toast_busy = "Сначала завершите активные задачи"
 toast_applying = "Запускаю обновление..."
+
+[status]
+title = "🩺 <b>Состояние системы</b>"
+up_to_date_badge = "✅ актуально"
+runtime_row = "⏱ Аптайм: <code>{uptime}</code> · 🧠 RAM: <code>{ram} МБ</code> · ⚡ Активных: <b>{active}</b>"
+hosts_header = "<b>Хосты исполнения:</b>"
+guest_row = "👤 Песочница гостей: {state} ({count} польз.)"
+guest_running = "🟢 активна"
+guest_idle = "💤 спит (0 МБ)"
+guest_disabled = "👤 Песочница гостей: <i>отключена</i>"
+voice_row = "🎙 Голос (STT): {state}"
+voice_loaded = "🟢 загружен (<code>{model}</code>)"
+voice_standby = "💤 готов (<code>{model}</code>)"
+voice_unavailable = "⚠️ extra <code>voice</code> не установлен"
+voice_disabled = "<i>отключён</i>"
+btn_hosts = "🖥 Хосты"

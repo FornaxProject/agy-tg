@@ -270,6 +270,7 @@ callout_important = "❗ <b>Important</b>"
 callout_warning = "⚠️ <b>Warning</b>"
 callout_caution = "🚨 <b>Caution</b>"
 image_alt = "image"
+interrupted_by_restart = "⚠️ <b>Turn interrupted by service restart</b>\n<code>{label}</code>\n<i>Please resend your last message if needed.</i>"
 
 [quota]
 day_today = "today"
@@ -318,6 +319,7 @@ busy_slots_err = "All agent slots are busy with active turns. Wait for completio
 
 [commands]
 cmd_start = "Main menu"
+cmd_status = "System health & runtime status"
 cmd_chat = "Just chat without a project"
 cmd_blank = "Create a project blank"
 cmd_new = "New session & project picker"
@@ -349,6 +351,7 @@ Mode: <b>Direct workspace access</b> (plan-first before editing files).
 
 <b>Commands (if you prefer text):</b>
 • /start — main menu & quick bar
+• /status — runtime health, hosts, RAM & voice STT
 • /chat — just chat without a project
 • /blank — Project Blank wizard with references
 • /new <code>[project] [ref:reference]</code> — pick or switch project
@@ -472,3 +475,19 @@ toast_check_err = "Check failed: {err}"
 toast_disabled = "Self-update disabled in config"
 toast_busy = "Finish active turns first"
 toast_applying = "Starting update..."
+
+[status]
+title = "🩺 <b>System Status</b>"
+up_to_date_badge = "✅ latest"
+runtime_row = "⏱ Uptime: <code>{uptime}</code> · 🧠 RAM: <code>{ram} MB</code> · ⚡ Active: <b>{active}</b>"
+hosts_header = "<b>Execution Hosts:</b>"
+guest_row = "👤 Guest sandbox: {state} ({count} user(s))"
+guest_running = "🟢 running"
+guest_idle = "💤 idle (0 MB)"
+guest_disabled = "👤 Guest sandbox: <i>disabled</i>"
+voice_row = "🎙 Voice STT: {state}"
+voice_loaded = "🟢 loaded (<code>{model}</code>)"
+voice_standby = "💤 standby (<code>{model}</code>)"
+voice_unavailable = "⚠️ extra <code>voice</code> not installed"
+voice_disabled = "<i>disabled</i>"
+btn_hosts = "🖥 Hosts"

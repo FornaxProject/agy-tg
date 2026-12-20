@@ -11,6 +11,7 @@ from agy_tg.host_callbacks import build_hosts_screen
 from agy_tg.i18n import SUPPORTED_LOCALES, t
 from agy_tg.project_blank import parse_name_and_description
 from agy_tg.render import send_topic_message
+from agy_tg.status_ui import build_status_screen
 from agy_tg.tg_kit.markup import InlineKeyboardBuilder, escape_html
 from agy_tg.ui_blank import render_blank_wizard
 from agy_tg.ui_menus import (
@@ -99,7 +100,7 @@ async def dispatch_draft_input(
 
 
 _OWNER_ONLY_CMDS: frozenset[str] = frozenset(
-    {"/blank", "/create", "/new", "/model", "/effort", "/access", "/host"}
+    {"/blank", "/create", "/new", "/model", "/effort", "/access", "/host", "/status"}
 )
 
 
@@ -138,6 +139,11 @@ async def dispatch_command(
         await ctrl.send_screen(
             chat_id, thread_id, ctrl.build_menu_screen(chat_id, thread_id, user_id=user_id)
         )
+        return True
+
+    if cmd == "/status":
+        ctrl.cancel_draft_input(chat_id, thread_id)
+        await ctrl.send_screen(chat_id, thread_id, build_status_screen(ctrl, user_id=user_id))
         return True
 
     if cmd == "/access":

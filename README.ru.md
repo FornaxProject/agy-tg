@@ -46,12 +46,12 @@
 ### 1. Установка и настройка
 
 ```bash
-git clone https://github.com/FornaxProject/agy-tg.git
-cd agy-tg
-uv sync                 # базовый режим (~130 MB RAM в простое)
-# uv sync --extra voice # опционально: локальный голос faster-whisper (small int8)
+# Установка в 1 команду из PyPI (рекомендуется):
+uv tool install agy-tg                 # или: uv tool install 'agy-tg[voice]'
+agy-tg init                            # мастер настройки: создаст ~/.config/agy-tg/env (0600) и проверит doctor
 
-uv run agy-tg init      # мастер настройки: создаст ~/.config/agy-tg/env (0600) и проверит doctor
+# Либо из исходников (также доступен Docker: deploy/docker/docker-compose.yml):
+# git clone https://github.com/FornaxProject/agy-tg.git && cd agy-tg && uv sync && uv run agy-tg init
 ```
 
 ### 2. Проверка, установка сервиса и привязка владельца (без ручных ID)

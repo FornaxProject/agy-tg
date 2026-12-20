@@ -63,3 +63,10 @@ description: Delivery milestones for FornaxProject/agy-tg from initial Telegram 
 - [x] Zero-downtime `hosts.toml` hot-reload via Telegram (`/host → ♻️ Reload hosts`) and `SIGHUP` (`ExecReload`) with active-turn deferral and stale SSH reconnect on refresh
 - [x] Remote per-host Google OAuth over SSH inside `/access → OAuth` (status, login, logout) and proactive re-auth alert routing for `admin:<host_id>`
 - [x] Cross-platform service layer (`agy-tg setup-service` for Linux/WSL `systemd` + macOS `launchd` LaunchAgent, OS-aware `doctor`, `launchctl kickstart -k` self-update restart, and EN/RU macOS/WSL2 desktop guides)
+
+## Phase 9 — Operational Polish & 1-Command OSS Distribution (`v1.6.0`, `ADR-0005`)
+
+- [x] Unified owner-only `/status` dashboard (version, update status, uptime, RSS RAM, per-host latency/workers, guest sandbox, local voice STT)
+- [x] Persistent SQLite `in_flight_turns` tracking and startup recovery marking orphaned progress cards after restarts or OOMs
+- [x] SHA-256 verified wheel/package self-update (`updater_pkg.py`) supporting `uv tool install` and `uv pip` installs with `SHA256SUMS.txt` verification, online DB backup, and rollback
+- [x] PyPI Trusted Publishing (OIDC) and Cosign-signed multi-stage OCI Docker image (`ghcr.io/fornaxproject/agy-tg`) in GitHub Actions

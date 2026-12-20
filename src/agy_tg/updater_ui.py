@@ -70,18 +70,18 @@ def render_update_screen(
 
     if active_turns > 0:
         lines.extend(["", t("update.active_turns_line", locale=locale, count=active_turns)])
-    if install_kind != "git_checkout":
+    can_apply = (
+        result.update_available
+        and result.latest is not None
+        and allow_self_apply
+        and (install_kind == "git_checkout" or result.latest.has_verified_assets)
+    )
+    if install_kind != "git_checkout" and not can_apply:
         lines.extend(["", t("update.package_manual_hint", locale=locale)])
     elif not allow_self_apply:
         lines.extend(["", t("update.disabled_hint", locale=locale)])
 
     kb = InlineKeyboardBuilder()
-    can_apply = (
-        result.update_available
-        and result.latest is not None
-        and install_kind == "git_checkout"
-        and allow_self_apply
-    )
     if can_apply and result.latest is not None:
         kb.row(
             styled_btn(
@@ -160,7 +160,7 @@ def render_release_alert(
     if rel.notes_excerpt:
         lines.extend(["", escape_html(rel.notes_excerpt)])
     kb = InlineKeyboardBuilder()
-    if install_kind == "git_checkout" and allow_self_apply:
+    if allow_self_apply and (install_kind == "git_checkout" or rel.has_verified_assets):
         kb.row(
             styled_btn(
                 t("update.btn_apply", locale=locale, tag=rel.tag_name),

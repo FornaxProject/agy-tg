@@ -2,6 +2,14 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.6.0] - 2026-12-20
+
+### Added
+- **Unified `/status` Dashboard (`ADR-0005`, `status_ui.py`):** owner-only runtime status screen showing installed version, update availability, process uptime, RSS RAM (`MB`), active turns, per-host online/latency/worker/version breakdown, guest sandbox state, and local `faster-whisper` status, with one-tap navigation to `/host`, `/quota`, and `Updates`.
+- **In-Flight Turn Recovery (`store.py`, `turn_runner.py`, `app.py`):** additive SQLite `in_flight_turns` table persists active progress card IDs so any turn interrupted by an abrupt restart or OOM is automatically marked `⚠️ Turn interrupted by service restart` on startup instead of staying frozen.
+- **SHA-256 Verified Package Self-Update (`updater_pkg.py`):** extends `agy-tg update --apply` and the Telegram Admin UI to `uv tool install` and `pip` package installations, verifying downloaded GitHub Release wheels against `SHA256SUMS.txt` in constant time (`hmac.compare_digest`) with online SQLite backup, offline `doctor` preflight, and rollback.
+- **1-Command OSS Distribution (PyPI & GHCR):** added PyPI metadata and clean `[tool.hatch.build.targets.sdist]` allowlist in `pyproject.toml`, PyPI OIDC Trusted Publishing (`publish-pypi`) and Cosign-signed OCI Docker publishing (`publish-ghcr` → `ghcr.io/fornaxproject/agy-tg`) in `.github/workflows/ci.yml`, plus multi-stage non-root `Dockerfile`, `.dockerignore`, and `deploy/docker/docker-compose.yml`.
+
 ## [1.5.1] - 2026-12-20
 
 ### Fixed

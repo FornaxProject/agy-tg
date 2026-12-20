@@ -1,10 +1,25 @@
 [project]
 name = "agy-tg"
 version = "0.0.0"
-description = "Interactive Telegram bridge for Google Antigravity ACP with multi-user Bubblewrap isolation and local voice STT"
+description = "Interactive Telegram bridge for Google Antigravity ACP with multi-host SSH backends, Bubblewrap isolation, and local voice STT"
 readme = "README.md"
 license = "AGPL-3.0-only"
 requires-python = ">=3.13"
+authors = [{ name = "agy-tg Maintainers" }]
+keywords = ["telegram", "bot", "antigravity", "acp", "ai-agent", "ssh", "bubblewrap", "whisper"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: GNU Affero General Public License v3",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Communications :: Chat",
+    "Topic :: Software Development",
+    "Typing :: Typed",
+]
 dependencies = [
     "httpx[socks]>=0.28.0",
     "pillow>=13.0.0",
@@ -15,7 +30,9 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://fornaxproject.github.io/agy-tg/"
+Documentation = "https://fornaxproject.github.io/agy-tg/"
 Repository = "https://github.com/FornaxProject/agy-tg"
+Changelog = "https://github.com/FornaxProject/agy-tg/blob/main/CHANGELOG.md"
 Issues = "https://github.com/FornaxProject/agy-tg/issues"
 
 [project.optional-dependencies]
@@ -41,6 +58,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agy_tg"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/agy_tg",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/pyproject.toml",
+]
 
 [tool.ruff]
 line-length = 100

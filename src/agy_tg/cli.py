@@ -31,6 +31,7 @@ from agy_tg.updater_apply import (
     write_pending_update,
 )
 from agy_tg.updater_check import ReleaseChecker
+from agy_tg.updater_pkg import apply_package_update
 from agy_tg.version import detect_install_kind, normalize_tag
 
 __all__ = ["build_parser", "render_launchd_plist", "render_systemd_unit", "run_cli"]
@@ -277,7 +278,10 @@ async def _cmd_update(args: argparse.Namespace) -> int:
             return 0
         target_tag = chk.latest.tag_name
 
-    applied = await apply_git_update(target_tag, db_path=db_path)
+    if detect_install_kind() == "git_checkout":
+        applied = await apply_git_update(target_tag, db_path=db_path)
+    else:
+        applied = await apply_package_update(target_tag, repo=repo, db_path=db_path, proxy=proxy)
     restarted = False
     restart_detail = ""
     if applied.ok and applied.detail == "applied" and args.restart:

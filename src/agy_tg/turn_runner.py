@@ -37,7 +37,7 @@ from agy_tg.render import (
     send_topic_message,
     stop_keyboard,
 )
-from agy_tg.store import SessionRecord
+from agy_tg.store import SessionRecord, SessionStore
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.markup import CallbackCodec, escape_html
 from agy_tg.turn_delivery import (
@@ -205,6 +205,7 @@ async def run_agent_turn(
     host_badge: str = "",
     is_guest: bool = False,
     locale: str = "en",
+    store: SessionStore | None = None,
 ) -> None:
     """Run one ACP turn with clean human status, interactive questions, and file delivery."""
     started = time.monotonic()
@@ -244,6 +245,17 @@ async def run_agent_turn(
         thread_id=thread_id,
         reply_markup=stop_keyboard(stop_cb, locale=locale),
     )
+    if store is not None and status_id is not None:
+        with contextlib.suppress(Exception):
+            store.record_in_flight(
+                chat_id=chat_id,
+                thread_id=thread_id,
+                message_id=status_id,
+                session_id=rec.session_id,
+                host_id=rec.host_id,
+                label=display_label,
+                locale=locale,
+            )
 
     status_task: asyncio.Task[None] | None = None
     status_dirty = False
@@ -525,6 +537,9 @@ async def run_agent_turn(
             with contextlib.suppress(asyncio.CancelledError):
                 await status_task
         acp.unregister_listener(rec.session_id)
+        if store is not None and status_id is not None:
+            with contextlib.suppress(Exception):
+                store.clear_in_flight(chat_id, thread_id, status_id)
         if on_turn_finished is not None:
             with contextlib.suppress(Exception):
                 await on_turn_finished(turn_res)

@@ -11,7 +11,16 @@ description: Установка и запуск agy-tg на Linux за 2 мин�
 - Авторизованный CLI Google Antigravity (`~/.local/bin/agy`)
 - Токен бота Telegram от `@BotFather`
 
-## 1. Клонирование и установка
+## 1. Установка `agy-tg`
+
+### Вариант А — В одну команду из PyPI (`uv tool`)
+
+```bash
+uv tool install agy-tg                 # базовая установка (~130 MB RAM в простое)
+# uv tool install 'agy-tg[voice]'      # опционально: локальный голос faster-whisper
+```
+
+### Вариант Б — Из исходников (`git clone`)
 
 ```bash
 git clone https://github.com/FornaxProject/agy-tg.git
@@ -19,6 +28,10 @@ cd agy-tg
 uv sync                 # базовая установка (~130 MB RAM в простое)
 # uv sync --extra voice # опционально: локальный голос faster-whisper
 ```
+
+### Вариант В — Подписанный Docker-образ (`ghcr.io/fornaxproject/agy-tg`)
+
+См. `deploy/docker/docker-compose.yml` (режим моста владельца + удалённые SSH-хосты; песочница Bubblewrap для гостей требует нативный Linux).
 
 ## 2. Настройка окружения (`agy-tg init`)
 
