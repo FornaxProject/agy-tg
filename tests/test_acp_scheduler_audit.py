@@ -113,7 +113,7 @@ async def test_voice_handler_does_not_block_polling_update(
         await release.wait()
         return "hello"
 
-    monkeypatch.setattr("agy_tg.handlers.transcribe_telegram_voice", _slow_transcribe)
+    monkeypatch.setattr("agy_tg.message_pipeline.transcribe_telegram_voice", _slow_transcribe)
     cfg = Settings(
         bot_token=SecretStr("123:test"),
         owner_id=100,

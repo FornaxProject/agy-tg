@@ -2,6 +2,11 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.6.3] - 2026-12-20
+
+### Changed
+- **Controller Modular Decomposition (`handlers.py` 872L → 375L):** extracted `message_pipeline.py` (168L, inbound updates/voice/media-groups/cancel), `controller_runtime.py` (210L, task lifecycle, idle reaping, host project cache, bounded dicts), `controller_facades.py` (131L, screen & quota delegates), and `controller_sessions.py` (175L, session/auth/prompt delegates) with 100% backwards-compatible `BridgeController` API and `mypy --strict` parity (119 files, 0 errors).
+
 ## [1.6.2] - 2026-12-20
 
 ### Added
