@@ -85,13 +85,23 @@ async def handle_admin_callback(
 
     if action == "menu":
         text, kb = render_access_menu(
-            ctrl.user_store.list_users(), guest_enabled=ctrl.cfg.guest_enabled, locale=loc
+            ctrl.user_store.list_users(),
+            guest_enabled=ctrl.cfg.guest_enabled,
+            update_tag=ctrl.available_update_tag(),
+            locale=loc,
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
 
     if action == "inv":
+        if not ctrl.cfg.guest_enabled:
+            await ctrl.tg.answer_callback_query(
+                cb_id,
+                text=t("admin.guest_disabled_invite_alert", locale=loc),
+                show_alert=True,
+            )
+            return
         link = ctrl.auth.create_invite_link(ttl_hours=24)
         await send_topic_message(
             ctrl.tg,

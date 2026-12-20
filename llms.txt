@@ -6,8 +6,10 @@
 
 - Install core: `uv sync`
 - Install with local voice STT: `uv sync --extra voice`
+- Guided first-run setup: `uv run agy-tg init` (or `--non-interactive --token ...`)
 - Non-interactive preflight check: `uv run agy-tg doctor --json`
 - Install user systemd service: `uv run agy-tg setup-systemd --install`
+- Check / apply verified self-update: `uv run agy-tg update --check --json` · `uv run agy-tg update --apply --restart --json`
 - Local quality gates: `task check` (`ruff`, `mypy --strict`, config smoke, `pytest`), `task ci` (`gitleaks` + `uv lock --check` + `task check`)
 
 ## Documentation

@@ -20,7 +20,15 @@ uv sync                 # базовая установка (~130 MB RAM в пр
 # uv sync --extra voice # опционально: локальный голос faster-whisper
 ```
 
-## 2. Настройка окружения
+## 2. Настройка окружения (`agy-tg init`)
+
+Запустите интерактивный мастер (скрыто запросит токен, создаст `~/.config/agy-tg/env` с правами `0600`, автоопределит таймзону и `agy` в `PATH` и сразу прогонит `doctor`):
+
+```bash
+uv run agy-tg init
+```
+
+Либо создайте `~/.config/agy-tg/env` вручную из `.env.example`:
 
 ```bash
 install -d -m 0700 ~/.config/agy-tg

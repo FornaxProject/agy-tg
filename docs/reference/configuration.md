@@ -16,7 +16,7 @@ All settings use the `AGY_TG_` prefix and are loaded from `~/.config/agy-tg/env`
 | `AGY_TG_LOCALE` | `en` | Default UI & agent prompt language (`en` or `ru`); overridable per user in Telegram |
 | `AGY_TG_TIMEZONE` | `UTC` | IANA timezone for quota reset formatting (e.g. `UTC`, `Europe/Moscow`, `America/New_York`) |
 | `AGY_TG_PROJECTS_ROOT` | `~/projects` | Root directory scanned dynamically for repositories and 1-level project groups |
-| `AGY_TG_AGY_BIN` | `~/.local/bin/agy` | Path to the owner's `agy` CLI binary |
+| `AGY_TG_AGY_BIN` | `which agy` / `~/.local/bin/agy` | Path to the owner's `agy` CLI binary (auto-detected from `PATH` when available) |
 | `AGY_TG_DEFAULT_MODEL` | `gemini-4-neon` | Default model for owner sessions |
 | `AGY_TG_DEFAULT_EFFORT` | `high` | Default reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`) |
 | `AGY_TG_PROXY` | unset | Optional HTTP or SOCKS5 proxy URL for Telegram Bot API |
@@ -64,11 +64,26 @@ Owner-only remote SSH backends are optional (`local` is always active). See [Mul
 | `AGY_TG_HOSTS_JSON` | unset | Optional inline JSON host map (overrides `hosts.toml`) |
 | `AGY_TG_HOST_HEALTH_INTERVAL_SEC` | `60` | Background SSH host health check interval in seconds (`0` disables) |
 
+## Self-Update & Release Notifications
+
+Owner-only background GitHub Release checker (ETag + rate-limit backoff) and transactional in-bot / CLI self-update with online SQLite backup, offline `doctor` preflight, automatic rollback, and `systemd` restart.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `AGY_TG_UPDATE_CHECK_ENABLED` | `true` | Enable background GitHub Release notifications to the owner |
+| `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` | `21600` | Check interval in seconds (6 hours; `0` disables background loop) |
+| `AGY_TG_UPDATE_REPO` | `FornaxProject/agy-tg` | GitHub `owner/repo` queried for `/releases/latest` |
+| `AGY_TG_UPDATE_SYSTEMD_UNIT` | `agy-tg.service` | User systemd unit restarted via `systemctl --user restart --no-block` |
+| `AGY_TG_UPDATE_ALLOW_SELF_APPLY` | `true` | Allow applying verified Git tag upgrades from the Telegram Admin UI |
+
 ## CLI Subcommands
 
 | Command | Purpose |
 | --- | --- |
 | `uv run agy-tg` (or `run`) | Start the Telegram bridge polling loop |
+| `uv run agy-tg init [--non-interactive]` | Guided first-run wizard creating `~/.config/agy-tg/env` (`0600`) and running `doctor` |
 | `uv run agy-tg doctor [--json] [--offline]` | Run non-interactive preflight checks for env, Telegram API, guest sandbox, and SSH hosts |
 | `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Render or install `~/.config/systemd/user/agy-tg.service` |
-| `uv run agy-tg --version` | Print installed `agy-tg` version |
+| `uv run agy-tg update --check [--json]` | Check GitHub Releases for a newer stable tag (ETag-cached) |
+| `uv run agy-tg update --apply [--tag vX.Y.Z] [--restart] [--json]` | Back up `state.db`, fast-forward Git checkout, `uv sync`, verify `doctor --offline` (auto-rollback on error), and optionally restart `systemd` |
+| `uv run agy-tg --version` | Print installed `agy-tg` version (with `git describe --tags` fallback) |

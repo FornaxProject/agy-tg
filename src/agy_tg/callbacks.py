@@ -38,6 +38,8 @@ from agy_tg.ui_menus import (
     reply_keyboard,
     session_display_label,
 )
+from agy_tg.updater_callbacks import handle_update_callback
+from agy_tg.updater_ui import CB_UPD
 
 if TYPE_CHECKING:
     from agy_tg.handlers import BridgeController
@@ -95,7 +97,9 @@ async def _handle_nav(
         draft = ctrl.get_or_create_draft(chat_id, thread_id)
         draft.awaiting_input = False
         draft.menu_message_id = msg_id
-        text, kb = render_blank_wizard(draft, locale=loc)
+        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=actor_uid)
+        groups = ctrl.project_groups_for_host(active_host)
+        text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
@@ -263,6 +267,10 @@ async def dispatch_callback(
     try:
         if (parts := CB_ADMIN.decode(data)) is not None:
             await handle_admin_callback(ctrl, uid, cb_id, chat_id, thread_id, msg_id, parts)
+            return
+
+        if (parts := CB_UPD.decode(data)) is not None:
+            await handle_update_callback(ctrl, uid, cb_id, chat_id, thread_id, msg_id, parts)
             return
 
         if (parts := CB_HOST.decode(data)) is not None:

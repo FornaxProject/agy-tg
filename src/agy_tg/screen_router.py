@@ -71,14 +71,14 @@ async def dispatch_draft_input(
         return False
     loc = ctrl.locale_for(user_id if user_id is not None else ctrl.auth.owner_id)
     slug, desc = parse_name_and_description(text)
+    active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=user_id)
     if slug is not None:
-        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=user_id)
         backend = ctrl.hosts.require(active_host)
         if await backend.transport.dir_exists_nonempty(draft.group, slug):
             dir_body = t(
                 "blank.dir_exists_body",
                 locale=loc,
-                group=escape_html(draft.group),
+                group=escape_html(draft.group or t("blank.root_group", locale=loc)),
                 slug=escape_html(slug),
             )
             await send_topic_message(
@@ -92,7 +92,8 @@ async def dispatch_draft_input(
     if desc:
         draft.description = desc
     draft.awaiting_input = False
-    body, kb = render_blank_wizard(draft, locale=loc)
+    groups = ctrl.project_groups_for_host(active_host)
+    body, kb = render_blank_wizard(draft, groups=groups, locale=loc)
     await show_screen(ctrl, chat_id, thread_id, draft.menu_message_id, body, kb)
     return True
 
@@ -142,7 +143,10 @@ async def dispatch_command(
     if cmd == "/access":
         ctrl.cancel_draft_input(chat_id, thread_id)
         screen = render_access_menu(
-            ctrl.user_store.list_users(), guest_enabled=ctrl.cfg.guest_enabled, locale=loc
+            ctrl.user_store.list_users(),
+            guest_enabled=ctrl.cfg.guest_enabled,
+            update_tag=ctrl.available_update_tag(),
+            locale=loc,
         )
         await ctrl.send_screen(chat_id, thread_id, screen)
         return True
@@ -161,7 +165,9 @@ async def dispatch_command(
                 draft.slug = slug
             if desc:
                 draft.description = desc
-        body, kb = render_blank_wizard(draft, locale=loc)
+        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=user_id)
+        groups = ctrl.project_groups_for_host(active_host)
+        body, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         mid = await send_topic_message(ctrl.tg, chat_id, body, thread_id=thread_id, reply_markup=kb)
         draft.menu_message_id = mid
         return True

@@ -78,7 +78,7 @@ class LocalTransport:
 
     async def dir_exists_nonempty(self, group: str, slug: str) -> bool:
         def _check() -> bool:
-            target = self._projects_root / group / slug
+            target = (self._projects_root / group / slug) if group else (self._projects_root / slug)
             return target.exists() and (not target.is_dir() or any(target.iterdir()))
 
         return await asyncio.to_thread(_check)

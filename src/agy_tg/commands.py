@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Sequence
 from pathlib import Path
 
 from agy_tg.i18n import t
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 
-PROJECT_GROUPS: tuple[str, ...] = ("home", "infra", "oss", "dev", "biz")
+PROJECT_GROUPS: tuple[str, ...] = ()
 
 _OWNER_COMMAND_NAMES: tuple[str, ...] = (
     "start",
@@ -63,6 +64,11 @@ def discover_projects(projects_root: Path) -> list[str]:
         else:
             items.append(child.name)
     return items
+
+
+def discover_project_groups(projects: Sequence[str]) -> list[str]:
+    """Return sorted unique top-level group folder names present in `projects`."""
+    return sorted({rel.split("/", 1)[0] for rel in projects if "/" in rel})
 
 
 def label_cwd(projects_root: Path, cwd: str) -> str:

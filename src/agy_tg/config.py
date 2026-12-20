@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def default_agy_bin() -> str:
+    """Resolve `agy` from PATH when available, falling back to ~/.local/bin/agy."""
+    if (found := shutil.which("agy")) is not None:
+        return found
+    return str(Path.home() / ".local" / "bin" / "agy")
 
 
 class Settings(BaseSettings):
@@ -30,7 +38,7 @@ class Settings(BaseSettings):
     brain_root: Path = Field(
         default_factory=lambda: Path.home() / ".gemini" / "antigravity-cli" / "brain"
     )
-    agy_bin: str = Field(default_factory=lambda: str(Path.home() / ".local" / "bin" / "agy"))
+    agy_bin: str = Field(default_factory=default_agy_bin)
     default_model: str = "gemini-4-neon"
     default_effort: str = "high"
     quota_warn_pct: int = 15
@@ -65,4 +73,9 @@ class Settings(BaseSettings):
     )
     hosts_json: str | None = None
     host_health_interval_sec: int = 60
+    update_check_enabled: bool = True
+    update_check_interval_sec: int = 21600
+    update_repo: str = "FornaxProject/agy-tg"
+    update_systemd_unit: str = "agy-tg.service"
+    update_allow_self_apply: bool = True
     proxy: str | None = None

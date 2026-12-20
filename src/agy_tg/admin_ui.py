@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agy_tg import __version__
 from agy_tg.acp_types import ModelChoice
 from agy_tg.auth import ActorInfo
 from agy_tg.i18n import t
@@ -15,6 +16,7 @@ from agy_tg.ui_menus import (
     styled_btn,
 )
 from agy_tg.user_store import UserRecord
+from agy_tg.version import normalize_tag
 
 CB_ADMIN = CallbackCodec("k")
 _USERS_PER_PAGE = 6
@@ -23,15 +25,20 @@ _ROLE_ICON: dict[str, str] = {"owner": "👑", "guest": "👤", "pending": "⏳"
 
 
 def render_access_menu(
-    users: list[UserRecord], *, guest_enabled: bool, locale: str = "en"
+    users: list[UserRecord],
+    *,
+    guest_enabled: bool,
+    update_tag: str | None = None,
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build main Admin Access panel card."""
     guests = sum(1 for u in users if u.role == "guest")
     pending = sum(1 for u in users if u.role == "pending")
     banned = sum(1 for u in users if u.role == "banned")
     mode_lbl = t("admin.mode_isolated" if guest_enabled else "admin.mode_basic", locale=locale)
+    ver_lbl = escape_html(normalize_tag(__version__))
     text = (
-        f"{t('admin.menu_title', locale=locale)}\n\n"
+        f"{t('admin.menu_title', locale=locale)} · <code>{ver_lbl}</code>\n\n"
         f"{t('admin.menu_counts', locale=locale, guests=guests, pending=pending, banned=banned)}\n"
         f"{t('admin.menu_guest_contour', locale=locale, mode=mode_lbl)}"
     )
@@ -42,7 +49,16 @@ def render_access_menu(
         ),
         styled_btn(t("admin.btn_users", locale=locale), CB_ADMIN.encode("list", 0)),
     )
-    kb.row(styled_btn(t("admin.btn_oauth", locale=locale), CB_ADMIN.encode("auth")))
+    upd_btn = (
+        styled_btn(
+            t("update.btn_panel_new", locale=locale, tag=update_tag),
+            "v:menu",
+            style="primary",
+        )
+        if update_tag
+        else styled_btn(t("update.btn_panel", locale=locale), "v:menu")
+    )
+    kb.row(styled_btn(t("admin.btn_oauth", locale=locale), CB_ADMIN.encode("auth")), upd_btn)
     kb.row(*back_row(locale=locale))
     return text, kb.build()
 

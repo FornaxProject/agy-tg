@@ -51,10 +51,7 @@ cd agy-tg
 uv sync                 # базовый режим (~130 MB RAM в простое)
 # uv sync --extra voice # опционально: локальный голос faster-whisper (small int8)
 
-install -d -m 0700 ~/.config/agy-tg
-cp .env.example ~/.config/agy-tg/env
-chmod 0600 ~/.config/agy-tg/env
-$EDITOR ~/.config/agy-tg/env   # укажите AGY_TG_BOT_TOKEN и AGY_TG_LOCALE=ru
+uv run agy-tg init      # мастер настройки: создаст ~/.config/agy-tg/env (0600) и проверит doctor
 ```
 
 ### 2. Проверка, `systemd --user` и привязка владельца (без ручных ID)
@@ -88,6 +85,7 @@ journalctl --user -u agy-tg.service -n 40 --no-pager
 
 - **Кнопочный интерфейс:** постоянная Reply-панель, редактируемые экраны выбора проектов/моделей/усилия/сессий/артефактов, быстрые кнопки `/plan` · `/fix` · `/audit`, опциональная закреплённая статус-карта топика и мгновенное переключение языка `🌐 EN / RU` на каждого пользователя.
 - **Устойчивые живые ходы:** редактируемая карточка прогресса с таймером, `[🚫 Стоп]`, уточнения на лету, безопасное разбиение Markdown-блоков, приём фото/документов, отправка галерей с кнопкой `📎 Оригиналы` и интерактивные опросы `ask_question`.
+- **Самообновление и уведомления о релизах:** фоновый watchdog GitHub Releases (с `ETag` и rate-limit backoff) уведомляет владельца о свежих стабильных релизах; транзакционное обновление из `/access → 🔄 Обновления` или `agy-tg update --apply --restart` (проверка активных задач, online-бэкап SQLite `0600`, сохранение `[voice]`, офлайн preflight `doctor` с автооткатом и подтверждение после рестарта).
 - **Мультихост-бэкенды (`hosts.toml`):** опционально подключайте удалённые Linux/WSL2-станции по Zero-Trust SSH (`StrictHostKeyChecking=yes`, поддержка обратного туннеля) с переключением `/host`, параллельными ходами между хостами и независимыми вкладками квот в `/quota`. См. [config/hosts.toml.example](config/hosts.toml.example) и [docs/ru/how-to/multi-host.md](docs/ru/how-to/multi-host.md).
 - **Локальный голос (STT):** опциональный `faster-whisper` (`small`, CPU `int8`) распознаёт `voice`/`audio` локально без внешних облаков и автоматически выгружается из RAM через 10 минут простоя.
 

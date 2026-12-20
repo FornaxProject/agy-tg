@@ -109,13 +109,24 @@ def render_main_menu(
     admin_cb: str | None = None,
     is_pinned: bool = False,
     host_label: str = "",
+    next_host_label: str = "",
     host_cb: str | None = None,
     locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build main status card and role-scoped action keyboard for a chat or topic."""
     lines = [t("menu.title", locale=locale), ""]
     if is_owner and host_label:
-        lines.append(t("menu.host_row", locale=locale, host=escape_html(host_label)))
+        if next_host_label and next_host_label != host_label:
+            lines.append(
+                t(
+                    "menu.host_mismatch_row",
+                    locale=locale,
+                    host=escape_html(host_label),
+                    next_host=escape_html(next_host_label),
+                )
+            )
+        else:
+            lines.append(t("menu.host_row", locale=locale, host=escape_html(host_label)))
     if rec is None:
         lines.append(t("menu.mode_unset" if is_owner else "menu.mode_guest_unset", locale=locale))
         lines.append(t("menu.status_none", locale=locale))
@@ -192,6 +203,15 @@ def render_main_menu(
             styled_btn(t("menu.blank_project", locale=locale), CB_NAV.encode("blank")),
         )
         if host_cb is not None:
+            if next_host_label and next_host_label != host_label:
+                kb.row(
+                    styled_btn(
+                        t("menu.switch_host_chat", locale=locale, host=next_host_label),
+                        CB_NAV.encode("chat"),
+                        style="primary",
+                        limit=LIST_BTN_LIMIT,
+                    )
+                )
             kb.row(
                 styled_btn(
                     t("menu.host_btn", locale=locale, host=host_label or "Host"),
@@ -224,6 +244,15 @@ def render_main_menu(
             styled_btn(t("menu.effort_btn", locale=locale), CB_NAV.encode("effort")),
         )
         if host_cb is not None:
+            if next_host_label and next_host_label != host_label:
+                kb.row(
+                    styled_btn(
+                        t("menu.switch_host_chat", locale=locale, host=next_host_label),
+                        CB_NAV.encode("chat"),
+                        style="primary",
+                        limit=LIST_BTN_LIMIT,
+                    )
+                )
             kb.row(
                 styled_btn(
                     t("menu.host_btn", locale=locale, host=host_label or "Host"),

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from agy_tg.quota import format_quota_html, parse_usage_tsv
 from agy_tg.render import md_to_tg_html, stop_keyboard
+from agy_tg.resources import open_bundled_profile
 from agy_tg.store import SessionStore
-from agy_tg.tg_kit.profile import load_bot_profile
 
 
 def test_parse_usage_tsv_and_render() -> None:
@@ -62,8 +62,9 @@ def test_md_to_tg_html_and_danger_stop_button() -> None:
 
 
 def test_bot_identity_profile_valid() -> None:
-    repo = Path(__file__).resolve().parents[1]
-    profile = load_bot_profile(repo / "config" / "bot_profile.toml")
-    assert profile.commands[0].command == "start"
-    assert profile.avatar is not None
-    assert (repo / profile.avatar).is_file()
+    with open_bundled_profile("en") as (profile, avatar_path):
+        assert profile.commands[0].command == "start"
+        assert avatar_path is not None and avatar_path.is_file()
+    with open_bundled_profile("ru") as (profile_ru, avatar_ru):
+        assert profile_ru.commands[0].command == "start"
+        assert avatar_ru is not None and avatar_ru.is_file()

@@ -97,14 +97,20 @@ def build_menu_screen(
     is_pinned = is_owner and ctrl.store.get_pinned_msg_id(chat_id, thread_id) is not None
     loc = ctrl.locale_for(user_id)
     rec = ctrl.store.get(chat_id, thread_id)
+    chat_host_id = (
+        ctrl.chat_host_id(chat_id, thread_id, user_id=user_id) if is_owner else LOCAL_HOST_ID
+    )
     active_host_id = (
-        (rec.host_id if rec is not None else ctrl.chat_host_id(chat_id, thread_id, user_id=user_id))
-        if is_owner
-        else LOCAL_HOST_ID
+        (rec.host_id if rec is not None else chat_host_id) if is_owner else LOCAL_HOST_ID
     )
     backend = ctrl.hosts.get(active_host_id) or ctrl.hosts.local
     models = backend.acp.available_models or ctrl.acp.available_models
     host_label = ctrl.host_badge(active_host_id) if is_owner else ""
+    next_host_label = (
+        ctrl.host_badge(chat_host_id)
+        if is_owner and rec is not None and chat_host_id != rec.host_id
+        else ""
+    )
     host_cb = CB_HOST.encode("menu") if (is_owner and ctrl.hosts.is_multi_host) else None
     return render_main_menu(
         projects_root=Path(backend.transport.projects_root),
@@ -117,6 +123,7 @@ def build_menu_screen(
         admin_cb=CB_ADMIN.encode("menu") if is_owner else None,
         is_pinned=is_pinned,
         host_label=host_label,
+        next_host_label=next_host_label,
         host_cb=host_cb,
         locale=loc,
     )

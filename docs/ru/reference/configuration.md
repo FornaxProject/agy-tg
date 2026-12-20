@@ -16,7 +16,7 @@ description: Справочник всех переменных AGY_TG_*, заг
 | `AGY_TG_LOCALE` | `en` | Язык интерфейса и промптов по умолчанию (`en` или `ru`); меняется на каждого пользователя в меню |
 | `AGY_TG_TIMEZONE` | `UTC` | IANA-таймзона для времени сброса квот (например, `Europe/Moscow`) |
 | `AGY_TG_PROJECTS_ROOT` | `~/projects` | Корневая папка проектов (сканируется динамически) |
-| `AGY_TG_AGY_BIN` | `~/.local/bin/agy` | Путь к бинарю `agy` CLI владельца |
+| `AGY_TG_AGY_BIN` | `which agy` / `~/.local/bin/agy` | Путь к бинарю `agy` CLI владельца (автопоиск в `PATH` при наличии) |
 | `AGY_TG_DEFAULT_MODEL` | `gemini-4-neon` | Модель по умолчанию для владельца |
 | `AGY_TG_DEFAULT_EFFORT` | `high` | Уровень мышления (`low`, `medium`, `high`, `xhigh`, `max`) |
 | `AGY_TG_PROXY` | не задан | Опциональный HTTP/SOCKS5 прокси для Telegram Bot API |
@@ -64,11 +64,26 @@ description: Справочник всех переменных AGY_TG_*, заг
 | `AGY_TG_HOSTS_JSON` | не задан | Опциональный JSON-словарь хостов (переопределяет `hosts.toml`) |
 | `AGY_TG_HOST_HEALTH_INTERVAL_SEC` | `60` | Интервал фоновых проверок SSH-хостов в секундах (`0` отключает) |
 
+## Самообновление и уведомления о релизах
+
+Фоновая проверка GitHub Releases (с кэшированием `ETag` и соблюдением rate limits) и транзакционное обновление только для владельца: online-бэкап `state.db`, офлайн preflight `doctor`, автооткат при сбое и мягкий перезапуск `systemd`.
+
+| Переменная | По умолчанию | Описание |
+| --- | --- | --- |
+| `AGY_TG_UPDATE_CHECK_ENABLED` | `true` | Включить фоновые уведомления владельцу о новых релизах |
+| `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` | `21600` | Интервал проверок в секундах (6 часов; `0` отключает фоновый цикл) |
+| `AGY_TG_UPDATE_REPO` | `FornaxProject/agy-tg` | Репозиторий GitHub `owner/repo` для `/releases/latest` |
+| `AGY_TG_UPDATE_SYSTEMD_UNIT` | `agy-tg.service` | Пользовательский юнит для `systemctl --user restart --no-block` |
+| `AGY_TG_UPDATE_ALLOW_SELF_APPLY` | `true` | Разрешить запуск обновления из Админ-UI в Telegram |
+
 ## Подкоманды CLI
 
 | Команда | Назначение |
 | --- | --- |
 | `uv run agy-tg` (или `run`) | Запуск Telegram-моста |
+| `uv run agy-tg init [--non-interactive]` | Интерактивный мастер создания `~/.config/agy-tg/env` (`0600`) и запуска `doctor` |
 | `uv run agy-tg doctor [--json] [--offline]` | Неинтерактивная диагностика env, Telegram API, песочницы и SSH-хостов |
 | `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Генерация или установка `~/.config/systemd/user/agy-tg.service` |
-| `uv run agy-tg --version` | Вывод версии `agy-tg` |
+| `uv run agy-tg update --check [--json]` | Проверка свежего стабильного релиза на GitHub (с `ETag`) |
+| `uv run agy-tg update --apply [--tag vX.Y.Z] [--restart] [--json]` | Бэкап `state.db`, fast-forward Git checkout, `uv sync`, preflight `doctor --offline` (автооткат при сбое) и опциональный рестарт `systemd` |
+| `uv run agy-tg --version` | Вывод версии `agy-tg` (с fallback через `git describe --tags`) |

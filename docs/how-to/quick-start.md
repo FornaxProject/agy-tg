@@ -20,7 +20,15 @@ uv sync                 # core install (~130 MB RAM idle)
 # uv sync --extra voice # optional: faster-whisper local voice STT
 ```
 
-## 2. Configure Environment
+## 2. Configure Environment (`agy-tg init`)
+
+Run the guided wizard (prompts hidden for the bot token, writes `~/.config/agy-tg/env` with mode `0600`, auto-detects timezone and `agy` on `PATH`, and runs `doctor`):
+
+```bash
+uv run agy-tg init
+```
+
+Or create `~/.config/agy-tg/env` manually from `.env.example`:
 
 ```bash
 install -d -m 0700 ~/.config/agy-tg

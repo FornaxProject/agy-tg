@@ -19,20 +19,20 @@ from agy_tg.i18n import normalize_locale, t
 from agy_tg.permission_guard import GuestPermissionGuard
 from agy_tg.quota import QuotaRow, fetch_quota_cmd, format_quota_html
 from agy_tg.render import send_topic_message
+from agy_tg.resources import open_bundled_profile
 from agy_tg.store import SessionStore
 from agy_tg.tg_kit.access import AccessPolicy
 from agy_tg.tg_kit.client import TelegramApiError, TelegramClient
 from agy_tg.tg_kit.logging import redact_bot_tokens
 from agy_tg.tg_kit.markup import escape_html
 from agy_tg.tg_kit.polling import PollingConfig, run_polling
-from agy_tg.tg_kit.profile import apply_bot_profile, load_bot_profile
+from agy_tg.tg_kit.profile import apply_bot_profile
+from agy_tg.updater_apply import consume_pending_update
+from agy_tg.updater_ui import render_release_alert
 from agy_tg.user_store import UserStore
+from agy_tg.version import detect_install_kind, normalize_tag, parse_semver, resolve_version
 
 log = structlog.get_logger(__name__)
-
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_PROFILE_PATH = _REPO_ROOT / "config" / "bot_profile.toml"
-_PROFILE_RU_PATH = _REPO_ROOT / "config" / "bot_profile.ru.toml"
 
 
 def _configure_logging() -> None:
@@ -49,24 +49,15 @@ def _configure_logging() -> None:
 
 
 async def _sync_identity(cfg: Settings, tg: TelegramClient, *, owner_id: int | None) -> None:
-    prof_path = (
-        _PROFILE_RU_PATH
-        if cfg.locale.lower().startswith("ru") and _PROFILE_RU_PATH.is_file()
-        else _PROFILE_PATH
-    )
-    if not prof_path.is_file():
-        log.warning("bot_profile_missing", path=str(prof_path))
-        return
-    profile = load_bot_profile(prof_path)
-    avatar_path = (_REPO_ROOT / profile.avatar) if profile.avatar else None
     state_path = cfg.db_path.parent / "profile_state.json"
-    report = await apply_bot_profile(
-        tg,
-        profile,
-        admin_chat_id=owner_id or 0,
-        avatar_path=avatar_path,
-        state_path=state_path,
-    )
+    with open_bundled_profile(cfg.locale) as (profile, avatar_path):
+        report = await apply_bot_profile(
+            tg,
+            profile,
+            admin_chat_id=owner_id or 0,
+            avatar_path=avatar_path,
+            state_path=state_path,
+        )
     log.info(
         "bot_profile_synced",
         changed=report.changed,
@@ -171,6 +162,89 @@ async def _worker_gc_loop(
             log.exception("worker_gc_failed")
 
 
+async def _notify_pending_update(cfg: Settings, tg: TelegramClient, auth: AuthManager) -> None:
+    """Send post-restart confirmation to owner if this boot followed a self-update."""
+    pending = consume_pending_update(cfg.db_path.parent / "update_pending.json")
+    if pending is None:
+        return
+    target_chat = pending.chat_id or auth.owner_id
+    if target_chat is None:
+        return
+    owner_rec = auth.user_store.get_user(auth.owner_id) if auth.owner_id is not None else None
+    owner_loc = normalize_locale(
+        owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
+        default=cfg.locale,
+    )
+    cur_ver = resolve_version()
+    cur_sv, tgt_sv = parse_semver(cur_ver), parse_semver(pending.target_tag)
+    matched = cur_sv is not None and tgt_sv is not None and cur_sv == tgt_sv
+    if matched:
+        msg = t(
+            "update.post_boot_ok",
+            locale=owner_loc,
+            from_ver=escape_html(normalize_tag(pending.from_version)),
+            cur_ver=escape_html(normalize_tag(cur_ver)),
+        )
+    else:
+        bak_name = Path(pending.backup_path).name if pending.backup_path else "—"
+        msg = t(
+            "update.post_boot_mismatch",
+            locale=owner_loc,
+            target=escape_html(pending.target_tag),
+            cur_ver=escape_html(normalize_tag(cur_ver)),
+            backup=escape_html(bak_name),
+        )
+    with contextlib.suppress(TelegramApiError):
+        await send_topic_message(tg, target_chat, msg, thread_id=pending.thread_id)
+    log.info("self_update_post_boot", matched=matched, cur_ver=cur_ver, target=pending.target_tag)
+
+
+async def _update_watchdog(
+    cfg: Settings,
+    tg: TelegramClient,
+    auth: AuthManager,
+    controller: BridgeController,
+    stop_event: asyncio.Event,
+) -> None:
+    """Periodically check GitHub Releases and notify the owner once per new stable tag."""
+    interval = max(300, cfg.update_check_interval_sec)
+    delay = 45.0
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=delay)
+            break
+        except TimeoutError:
+            pass
+        delay = float(interval)
+        owner_id = auth.owner_id
+        if owner_id is None:
+            continue
+        try:
+            res = await controller.release_checker.check()
+        except Exception:
+            log.warning("update_watchdog_check_failed")
+            continue
+        if not controller.release_checker.should_notify(res) or res.latest is None:
+            continue
+        owner_rec = auth.user_store.get_user(owner_id)
+        owner_loc = normalize_locale(
+            owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
+            default=cfg.locale,
+        )
+        text, kb = render_release_alert(
+            res,
+            install_kind=detect_install_kind(),
+            allow_self_apply=cfg.update_allow_self_apply,
+            locale=owner_loc,
+        )
+        try:
+            await send_topic_message(tg, owner_id, text, reply_markup=kb)
+        except TelegramApiError as exc:
+            log.warning("update_watchdog_alert_failed", error=str(exc))
+        else:
+            controller.release_checker.mark_notified(res.latest.tag_name)
+
+
 async def run() -> None:
     _configure_logging()
     cfg = Settings()
@@ -271,7 +345,13 @@ async def run() -> None:
             hosts=[b.host_id for b in controller.hosts.all_hosts()],
             multi_host=controller.hosts.is_multi_host,
         )
+        await _notify_pending_update(cfg, tg, auth)
         watchdog = asyncio.create_task(_quota_watchdog(cfg, tg, auth, controller, stop_event))
+        update_task = (
+            asyncio.create_task(_update_watchdog(cfg, tg, auth, controller, stop_event))
+            if cfg.update_check_enabled and cfg.update_check_interval_sec > 0
+            else None
+        )
         health_task = (
             asyncio.create_task(_host_health_loop(cfg, controller, stop_event))
             if controller.hosts.is_multi_host and cfg.host_health_interval_sec > 0
@@ -293,6 +373,10 @@ async def run() -> None:
             watchdog.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await watchdog
+            if update_task is not None:
+                update_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await update_task
             if health_task is not None:
                 health_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

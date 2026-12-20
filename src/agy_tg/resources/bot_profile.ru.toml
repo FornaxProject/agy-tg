@@ -6,7 +6,7 @@ description = """🚀 Интерактивный Telegram-мост для Google
 • Выбор модели и глубины мышления, контроль квот (/quota)
 • Мультипользовательская изоляция гостей (Linux + Bubblewrap)
 • Фото, документы, артефакты и локальный голос (faster-whisper)"""
-avatar = "assets/agy-tg.jpg"
+avatar = "agy-tg.jpg"
 
 [[commands]]
 command = "start"

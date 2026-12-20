@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version
+from agy_tg.version import resolve_version
 
 __all__ = ["__version__"]
 
-try:
-    __version__ = version("agy-tg")
-except PackageNotFoundError:
-    __version__ = "0.0.0"
+__version__ = resolve_version()

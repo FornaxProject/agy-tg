@@ -129,20 +129,23 @@ def handle(req):
         return {"ok": True, "path": str(p)}
     if op == "dir_exists_nonempty":
         group, slug = str(req.get("group") or ""), str(req.get("slug") or "")
-        if not GROUP_RE.fullmatch(group) or not SLUG_RE.fullmatch(slug):
+        if (group and not GROUP_RE.fullmatch(group)) or not SLUG_RE.fullmatch(slug):
             return {"ok": False, "error": "Invalid group or slug"}
-        t = exp(req.get("projects_root") or "~/projects") / group / slug
+        base = exp(req.get("projects_root") or "~/projects")
+        t = (base / group / slug) if group else (base / slug)
         exists = t.exists() and (not t.is_dir() or any(t.iterdir()))
         return {"ok": True, "exists": exists}
     if op == "scaffold_project":
         group, slug = str(req.get("group") or ""), str(req.get("slug") or "")
-        if not GROUP_RE.fullmatch(group) or not SLUG_RE.fullmatch(slug):
+        if (group and not GROUP_RE.fullmatch(group)) or not SLUG_RE.fullmatch(slug):
             return {"ok": False, "error": "Invalid group or slug"}
-        dest = exp(req.get("projects_root") or "~/projects") / group / slug
+        base = exp(req.get("projects_root") or "~/projects")
+        dest = (base / group / slug) if group else (base / slug)
+        rel = f"{group}/{slug}" if group else slug
         if dest.exists() and any(dest.iterdir()):
             return {
                 "ok": False,
-                "error": f"Directory {group}/{slug} already exists and is not empty.",
+                "error": f"Directory {rel} already exists and is not empty.",
             }
         dest.mkdir(parents=True, exist_ok=True)
         if not (dest / ".git").exists():

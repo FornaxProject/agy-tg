@@ -2,6 +2,24 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.4.0] - 2026-12-20
+
+### Added
+- **Industrial Self-Update & Release Notifications (`ADR-0003`):**
+  - Rate-limit-safe GitHub Release checker (`updater_check.py`) using `If-None-Match` (`ETag` / `304`), `Retry-After` / `X-RateLimit-Reset` backoff, proxy support, draft/prerelease filtering, signed-asset detection (`SHA256SUMS.txt` + `.bundle`/`.whl`), and `0600` persisted `update_state.json`.
+  - Background `_update_watchdog` notifying the owner once per newly published stable release with HTML-escaped release notes and one-tap upgrade navigation.
+  - Transactional update engine (`updater_apply.py` + `updater_state.py`) with active-turns & voice-task guard, online SQLite backup (`0600`, 3-file rotation), strict SemVer tag & fast-forward validation, `[voice]` extra preservation during `uv sync --frozen`, offline `agy-tg doctor --json --offline` preflight with automatic `git reset --hard` rollback on failure, non-blocking `systemctl --user restart --no-block`, and post-boot version verification (`update_pending.json`).
+  - Owner-only Telegram Admin UI (`updater_ui.py`, `updater_callbacks.py`, `CB_UPD`, two-step confirmation inside `/access → 🔄 Updates`) with full EN/RU `i18n` parity.
+  - CLI subcommand `agy-tg update --check [--json]` and `agy-tg update --apply [--tag vX.Y.Z] [--restart] [--json]`.
+  - Runtime settings `AGY_TG_UPDATE_CHECK_ENABLED`, `AGY_TG_UPDATE_CHECK_INTERVAL_SEC`, `AGY_TG_UPDATE_REPO`, `AGY_TG_UPDATE_SYSTEMD_UNIT`, and `AGY_TG_UPDATE_ALLOW_SELF_APPLY`.
+- **Runtime Version Resolution (`version.py`):** resolves `__version__` from package metadata with automatic `git describe --tags --always` fallback for editable/source checkouts (eliminating `0.0.0` in `--version`, `doctor --json`, and ACP `clientInfo`).
+- **Guided Onboarding Wizard (`agy-tg init`):** interactive and `--non-interactive` first-run setup (`init_wizard.py`) that collects the bot token securely (`getpass`), auto-detects host timezone and `agy` on `PATH`, writes `~/.config/agy-tg/env` (`0600`), and runs `agy-tg doctor`; `setup-systemd` now resolves the active `uv` binary path automatically.
+
+### Changed
+- **Bundled Package Data (`src/agy_tg/resources/`):** moved `bot_profile.toml`, `bot_profile.ru.toml`, and `agy-tg.jpg` into the Python package and switched profile sync in `app.py` to `importlib.resources` so wheel and editable installations behave identically.
+- **Dynamic Project Groups & Root Projects:** removed hardcoded personal `PROJECT_GROUPS` (`home/infra/oss/dev/biz`) from the `/blank` wizard and reference picker; groups are now discovered dynamically from `projects_root` (with flat root-directory scaffolding supported on both local and SSH transports).
+- **UX Polish & Guardrails:** surfaced explicit session-vs-next-host badges + a one-tap `🆕 Start chat on <host>` button in `/start` when switching hosts on an active session, guarded the `/access` invite button with an actionable alert when `AGY_TG_GUEST_ENABLED=false`, resolved `AGY_TG_AGY_BIN` via `shutil.which("agy")` fallback, and removed internal jargon from `/help`.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

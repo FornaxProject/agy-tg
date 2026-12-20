@@ -6,7 +6,7 @@ description = """🚀 Interactive Telegram bridge for Google Antigravity (agy ac
 • Model & reasoning effort picker with live quota tracking (/quota)
 • Zero-Trust multi-user guest sandbox (Linux user + Bubblewrap)
 • Photos, documents, artifacts, and local voice-to-text (faster-whisper)"""
-avatar = "assets/agy-tg.jpg"
+avatar = "agy-tg.jpg"
 
 [[commands]]
 command = "start"

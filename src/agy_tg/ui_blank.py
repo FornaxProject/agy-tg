@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from agy_tg.commands import PROJECT_GROUPS
+from agy_tg.commands import discover_project_groups
 from agy_tg.i18n import t
-from agy_tg.project_blank import BLANK_TEMPLATES, ProjectDraft, template_label
+from agy_tg.project_blank import BLANK_TEMPLATES, ProjectDraft, format_project_rel, template_label
 from agy_tg.tg_kit.markup import CallbackCodec, InlineKeyboardBuilder, escape_html
 from agy_tg.ui_menus import (
     CB_NAV,
@@ -22,9 +23,14 @@ CB_UNASSIGNED = CallbackCodec("u")
 REFS_PER_PAGE = 8
 
 
-def render_blank_wizard(draft: ProjectDraft, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
+def render_blank_wizard(
+    draft: ProjectDraft, *, groups: Sequence[str] | None = None, locale: str = "en"
+) -> tuple[str, dict[str, Any]]:
     """Build editable wizard card for configuring a new project blank."""
-    name_val = f"<code>{escape_html(draft.group)}/{escape_html(draft.slug)}</code>"
+    root_lbl = t("blank.root_group", locale=locale)
+    group_lbl = draft.group or root_lbl
+    rel = format_project_rel(draft.group, draft.slug)
+    name_val = f"<code>{escape_html(rel)}</code>"
     name_line = name_val if draft.slug else t("blank.name_unset", locale=locale)
     refs_line = (
         ", ".join(f"<code>{escape_html(r)}</code>" for r in draft.refs)
@@ -37,7 +43,7 @@ def render_blank_wizard(draft: ProjectDraft, *, locale: str = "en") -> tuple[str
     lines = [
         t("blank.title", locale=locale),
         "",
-        t("blank.group_row", locale=locale, group=escape_html(draft.group)),
+        t("blank.group_row", locale=locale, group=escape_html(group_lbl)),
         t(
             "blank.template_row",
             locale=locale,
@@ -53,9 +59,18 @@ def render_blank_wizard(draft: ProjectDraft, *, locale: str = "en") -> tuple[str
         lines.extend(["", t("blank.mode_hint", locale=locale)])
 
     kb = InlineKeyboardBuilder()
+    ordered_groups: list[str] = [""]
+    for g in groups or ():
+        if g and g not in ordered_groups:
+            ordered_groups.append(g)
+    if draft.group and draft.group not in ordered_groups:
+        ordered_groups.append(draft.group)
     grp_btns = [
-        styled_btn(f"{'✅ ' if g == draft.group else ''}{g}", CB_BLANK.encode("grp", g))
-        for g in PROJECT_GROUPS
+        styled_btn(
+            f"{'✅ ' if g == draft.group else ''}{g or root_lbl}",
+            CB_BLANK.encode("grp", g or "."),
+        )
+        for g in ordered_groups[:9]
     ]
     for i in range(0, len(grp_btns), 3):
         kb.row(*grp_btns[i : i + 3])
@@ -126,7 +141,7 @@ def render_blank_refs_picker(
     text = f"{t('blank.refs_title', locale=locale)}\n\n{refs_section}"
 
     kb = InlineKeyboardBuilder()
-    present = [g for g in PROJECT_GROUPS if any(p.startswith(f"{g}/") for p in projects)]
+    present = discover_project_groups(projects)
     tabs = [("all", t("pickers.all_tab", locale=locale)), *((g, g) for g in present)]
     tab_btns = [
         styled_btn(f"{'✅ ' if g == group else ''}{lbl}", CB_BLANK.encode("refs", g, 0))

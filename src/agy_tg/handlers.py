@@ -18,7 +18,7 @@ from agy_tg.artifacts import CB_ART
 from agy_tg.attachments import guest_brain_root
 from agy_tg.auth import ActorInfo, AuthManager, extract_actor
 from agy_tg.callbacks import dispatch_callback
-from agy_tg.commands import discover_projects
+from agy_tg.commands import discover_project_groups, discover_projects
 from agy_tg.config import Settings
 from agy_tg.guest_runner import submit_guest_prompt
 from agy_tg.host_registry import HostBackend, HostRegistry, TransportFactory
@@ -38,6 +38,9 @@ from agy_tg.store import SessionRecord, SessionStore
 from agy_tg.tg_kit.access import AccessPolicy
 from agy_tg.tg_kit.client import TelegramClient
 from agy_tg.ui_blank import render_unassigned_prompt
+from agy_tg.updater_apply import ApplyResult
+from agy_tg.updater_callbacks import default_apply_update, default_restart_service
+from agy_tg.updater_check import ReleaseChecker
 from agy_tg.user_store import UserStore
 from agy_tg.voice import VoiceTranscriber, extract_voice_payload, transcribe_telegram_voice
 from agy_tg.worker_pool import WorkerPool
@@ -66,6 +69,9 @@ class BridgeController:
         hosts: HostRegistry | None = None,
         ssh_transport_factory: TransportFactory | None = None,
         media_group_debounce_sec: float = 0.7,
+        release_checker: ReleaseChecker | None = None,
+        apply_update_fn: Callable[[str], Awaitable[ApplyResult]] | None = None,
+        restart_service_fn: Callable[[str], Awaitable[tuple[bool, str]]] | None = None,
     ) -> None:
         self.cfg, self.tg, self.acp, self.guest_acp = settings, client, acp, guest_acp
         self.store, self._policy = store, policy
@@ -131,6 +137,36 @@ class BridgeController:
         self._media_groups = MediaGroupBuffer(
             self._dispatch_message_content, debounce_sec=media_group_debounce_sec
         )
+        self.release_checker = (
+            release_checker
+            if release_checker is not None
+            else ReleaseChecker(
+                repo=settings.update_repo,
+                state_path=settings.db_path.parent / "update_state.json",
+                proxy=settings.proxy,
+            )
+        )
+        self.update_lock = asyncio.Lock()
+        self.apply_update_fn: Callable[[str], Awaitable[ApplyResult]] = (
+            apply_update_fn
+            if apply_update_fn is not None
+            else (lambda tag: default_apply_update(self, tag))
+        )
+        self.restart_service_fn: Callable[[str], Awaitable[tuple[bool, str]]] = (
+            restart_service_fn if restart_service_fn is not None else default_restart_service
+        )
+
+    def total_active_tasks(self) -> int:
+        """Return total count of currently running turns (all hosts/guests) and voice tasks."""
+        live_turns = sum(1 for task in self._active_turns.values() if not task.done())
+        return live_turns + len(self._active_voice)
+
+    def available_update_tag(self) -> str | None:
+        """Return cached newer GitHub release tag if one is known, else None."""
+        cached = self.release_checker.cached_result()
+        if cached.update_available and cached.latest is not None:
+            return cached.latest.tag_name
+        return None
 
     @property
     def worker_pool(self) -> WorkerPool:
@@ -414,6 +450,13 @@ class BridgeController:
         if backend.is_local and not backend.project_cache and self.project_index:
             return list(self.project_index)
         return list(backend.project_cache)
+
+    def project_groups_for_host(self, host_id: str) -> list[str]:
+        """Return dynamically discovered 1-level project group names for `host_id`."""
+        projects = self.cached_projects_for_host(host_id)
+        if not projects and host_id == LOCAL_HOST_ID:
+            projects = self.refresh_projects()
+        return discover_project_groups(projects)
 
     def resolve_dir(self, raw: str, *, create_if_new: bool = False) -> Path:
         cand = Path(raw).expanduser()

@@ -5,12 +5,27 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import json
+import shutil
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from agy_tg import __version__
+from agy_tg.config import Settings
 from agy_tg.doctor import format_doctor_json, format_doctor_text, run_doctor
+from agy_tg.init_wizard import emit_init_result, run_init_wizard
+from agy_tg.updater_apply import (
+    apply_git_update,
+    build_pending_marker,
+    trigger_systemd_restart,
+    write_pending_update,
+)
+from agy_tg.updater_check import ReleaseChecker
+from agy_tg.version import detect_install_kind, normalize_tag
 
 _SYSTEMD_UNIT_TEMPLATE = """[Unit]
 Description=Antigravity Telegram Bridge (agy acp)
@@ -21,9 +36,9 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory={work_dir}
 EnvironmentFile=%h/.config/agy-tg/env
-Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+Environment=PATH={env_path}
 ExecStartPre=-/usr/bin/sudo -n /usr/local/libexec/agy-guest-ctl sync-bin
-ExecStart=/usr/bin/env uv run --directory {work_dir} agy-tg
+ExecStart={uv_exec} run --directory {work_dir} agy-tg
 Restart=always
 RestartSec=5
 
@@ -32,10 +47,27 @@ WantedBy=default.target
 """
 
 
-def render_systemd_unit(work_dir: Path) -> str:
-    """Render a portable `systemd --user` unit pointing to `work_dir`."""
+def render_systemd_unit(work_dir: Path, *, uv_bin: str | None = None) -> str:
+    """Render a portable `systemd --user` unit pointing to `work_dir` and resolved `uv`."""
     resolved = str(work_dir.expanduser().resolve())
-    return _SYSTEMD_UNIT_TEMPLATE.format(work_dir=resolved)
+    found_uv = uv_bin if uv_bin is not None else shutil.which("uv")
+    uv_exec = found_uv if found_uv else "/usr/bin/env uv"
+    path_parts = [
+        "%h/.local/bin",
+        "%h/.local/share/mise/shims",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+    ]
+    if found_uv and Path(found_uv).is_absolute():
+        uv_dir = str(Path(found_uv).parent)
+        if uv_dir not in path_parts:
+            path_parts.insert(0, uv_dir)
+    return _SYSTEMD_UNIT_TEMPLATE.format(
+        work_dir=resolved,
+        env_path=":".join(path_parts),
+        uv_exec=uv_exec,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -82,6 +114,45 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override target unit file path when --install is set.",
     )
+
+    p_init = sub.add_parser(
+        "init",
+        help="Guided onboarding wizard creating ~/.config/agy-tg/env (0600) and running doctor.",
+    )
+    p_init.add_argument(
+        "--token", default=None, help="Telegram bot token (prompted hidden if omitted)."
+    )
+    p_init.add_argument("--locale", default=None, help="Default UI locale (en or ru).")
+    p_init.add_argument(
+        "--timezone", default=None, help="IANA timezone (auto-detected if omitted)."
+    )
+    p_init.add_argument("--projects-root", default=None, help="Root workspace directory.")
+    p_init.add_argument(
+        "--env-path", type=Path, default=None, help="Override target env file path."
+    )
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing env file.")
+    p_init.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Fail instead of prompting when required values are omitted.",
+    )
+    p_init.add_argument(
+        "--skip-doctor",
+        action="store_true",
+        help="Do not run `agy-tg doctor` immediately after saving env.",
+    )
+
+    p_upd = sub.add_parser(
+        "update",
+        help="Check for new GitHub Releases or apply a verified git checkout upgrade.",
+    )
+    p_upd.add_argument("--check", action="store_true", help="Check latest release (default).")
+    p_upd.add_argument(
+        "--apply", action="store_true", help="Apply upgrade with DB backup & rollback."
+    )
+    p_upd.add_argument("--tag", default=None, help="Explicit target release tag (e.g. v1.4.0).")
+    p_upd.add_argument("--restart", action="store_true", help="Restart systemd unit after apply.")
+    p_upd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     return parser
 
 
@@ -109,6 +180,77 @@ def _cmd_setup_systemd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_update_runtime() -> tuple[str, Path, str, str | None]:
+    try:
+        cfg = Settings()
+        return (cfg.update_repo, cfg.db_path, cfg.update_systemd_unit, cfg.proxy)
+    except ValidationError:
+        db_default = Path.home() / ".local" / "share" / "agy-tg" / "state.db"
+        return ("FornaxProject/agy-tg", db_default, "agy-tg.service", None)
+
+
+async def _cmd_update(args: argparse.Namespace) -> int:
+    repo, db_path, unit, proxy = _load_update_runtime()
+    checker = ReleaseChecker(
+        repo=repo, state_path=db_path.parent / "update_state.json", proxy=proxy
+    )
+    if not args.apply:
+        res = await checker.check(force=True)
+        payload = {
+            "ok": not res.error,
+            "install_kind": detect_install_kind(),
+            "current_version": res.current_version,
+            "update_available": res.update_available,
+            "latest": asdict(res.latest) if res.latest is not None else None,
+            "checked_at": res.checked_at,
+            "error": res.error,
+        }
+        if args.as_json:
+            sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        else:
+            latest_tag = res.latest.tag_name if res.latest else "unknown"
+            status = "UPDATE AVAILABLE" if res.update_available else "UP TO DATE"
+            if res.error:
+                status = f"ERROR: {res.error}"
+            sys.stdout.write(
+                f"agy-tg {normalize_tag(res.current_version)} (latest: {latest_tag}) — {status}\n"
+            )
+        return 0 if not res.error else 1
+
+    target_tag: str | None = args.tag
+    if not target_tag:
+        chk = await checker.check(force=True)
+        if chk.error:
+            sys.stdout.write(
+                (
+                    json.dumps({"ok": False, "error": chk.error})
+                    if args.as_json
+                    else f"Error: {chk.error}"
+                )
+                + "\n"
+            )
+            return 1
+        if not chk.update_available or chk.latest is None:
+            msg = {"ok": True, "detail": "already_up_to_date", "version": chk.current_version}
+            sys.stdout.write((json.dumps(msg) if args.as_json else "Already up to date.") + "\n")
+            return 0
+        target_tag = chk.latest.tag_name
+
+    applied = await apply_git_update(target_tag, db_path=db_path)
+    restarted = False
+    restart_detail = ""
+    if applied.ok and applied.detail == "applied" and args.restart:
+        write_pending_update(db_path.parent / "update_pending.json", build_pending_marker(applied))
+        restarted, restart_detail = await trigger_systemd_restart(unit)
+    out_data = {**asdict(applied), "restart_triggered": restarted, "restart_detail": restart_detail}
+    if args.as_json:
+        sys.stdout.write(json.dumps(out_data, ensure_ascii=False, indent=2) + "\n")
+    else:
+        state_lbl = "OK" if applied.ok else ("ROLLED BACK" if applied.rolled_back else "FAILED")
+        sys.stdout.write(f"Update {applied.target_tag}: {state_lbl} ({applied.detail})\n")
+    return 0 if applied.ok else 1
+
+
 def run_cli(argv: Sequence[str] | None = None) -> int:
     """Dispatch `agy-tg` CLI subcommands and return process exit code."""
     parser = build_parser()
@@ -120,6 +262,24 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
         return 0 if report.ok else 1
     if args.command == "setup-systemd":
         return _cmd_setup_systemd(args)
+    if args.command == "init":
+        ok, msg, target = run_init_wizard(
+            env_path=args.env_path,
+            bot_token=args.token,
+            locale=args.locale,
+            timezone=args.timezone,
+            projects_root=args.projects_root,
+            force=bool(args.force),
+            non_interactive=bool(args.non_interactive),
+        )
+        rc = emit_init_result(ok, msg)
+        if rc == 0 and not args.skip_doctor:
+            report = asyncio.run(run_doctor(env_path=target))
+            sys.stdout.write("\n" + format_doctor_text(report) + "\n")
+            return 0 if report.ok else 1
+        return rc
+    if args.command == "update":
+        return asyncio.run(_cmd_update(args))
 
     from agy_tg.app import run
 

@@ -49,3 +49,10 @@ description: Delivery milestones for FornaxProject/agy-tg from initial Telegram 
 - [x] Owner-only `/host` switcher, host badges (menu, projects, sessions, pinned card, turn progress & footer), independent per-host `/quota` tabs & watchdog, and EN/RU `i18n` parity
 - [x] Isolated server build & live two-host E2E verification (primary Linux host ↔ remote WSL2 workstation over reverse SSH tunnel) without touching production
 - [x] Agent-First CLI (`agy-tg doctor --json`, `setup-systemd`, `--version`), `hosts.toml` & reverse SSH tunnel templates, EN/RU Multi-Host & Agent-First install guides, auto-attachment allowlist, and `ask_question` lifecycle fix (`v1.2.0`)
+
+## Phase 7 — Media Hardening & Industrial Self-Update (`v1.3.0`–`v1.4.0`, `ADR-0003`)
+
+- [x] Inbound photo normalization (`Pillow` + `pillow-heif`, EXIF, 40 MP cap, originals), Telegram album merging (`MediaGroupBuffer`), outbound preview compression, and configurable `AGY_TG_OWNER_TURN_TIMEOUT_SEC` (`v1.3.0`)
+- [x] Runtime version resolver (`git describe --tags` fallback) and bundled `importlib.resources` bot profiles & avatar
+- [x] Rate-limit-safe GitHub Release checker (`ETag`/`304`, backoff), proactive owner release notifications, and transactional self-update engine (active-turns guard, online SQLite backup, `[voice]` extra preservation, offline `doctor` preflight + auto-rollback, `systemctl --user restart --no-block`, post-boot verification)
+- [x] Owner-only Telegram Admin UI (`/access` → `🔄 Updates`, two-step confirmation) and CLI `agy-tg update --check/--apply` with EN/RU `i18n` parity (`v1.4.0`)

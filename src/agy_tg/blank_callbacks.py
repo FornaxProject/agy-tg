@@ -6,9 +6,8 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from agy_tg.commands import PROJECT_GROUPS
 from agy_tg.i18n import t
-from agy_tg.project_blank import BLANK_TEMPLATES
+from agy_tg.project_blank import BLANK_TEMPLATES, is_valid_group
 from agy_tg.render import edit_message_safe, send_topic_message
 from agy_tg.tg_kit.client import TelegramApiError
 from agy_tg.ui_blank import render_blank_refs_picker, render_blank_wizard
@@ -54,27 +53,33 @@ async def handle_blank_callback(
     draft = ctrl.get_or_create_draft(chat_id, thread_id)
     draft.menu_message_id = msg_id
 
+    active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=actor_uid)
+    groups = ctrl.project_groups_for_host(active_host)
+
     if action == "open":
         draft.awaiting_input = False
-        text, kb = render_blank_wizard(draft, locale=loc)
+        text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
         return
 
-    if action == "grp" and len(parts) > 1 and parts[1] in PROJECT_GROUPS:
-        draft.group = parts[1]
-        draft.awaiting_input = False
-        text, kb = render_blank_wizard(draft, locale=loc)
-        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
-        await ctrl.tg.answer_callback_query(
-            cb_id, text=t("blank.toast_group", locale=loc, group=draft.group)
-        )
-        return
+    if action == "grp" and len(parts) > 1:
+        raw_grp = "" if parts[1] == "." else parts[1]
+        if is_valid_group(raw_grp):
+            draft.group = raw_grp
+            draft.awaiting_input = False
+            text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
+            await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+            grp_lbl = draft.group or t("blank.root_group", locale=loc)
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("blank.toast_group", locale=loc, group=grp_lbl)
+            )
+            return
 
     if action == "tpl" and len(parts) > 1 and parts[1] in _TEMPLATE_IDS:
         draft.template = parts[1]
         draft.awaiting_input = False
-        text, kb = render_blank_wizard(draft, locale=loc)
+        text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(
             cb_id, text=t("blank.toast_template", locale=loc, template=draft.template)
@@ -121,7 +126,7 @@ async def handle_blank_callback(
 
     if action == "input":
         draft.awaiting_input = True
-        text, kb = render_blank_wizard(draft, locale=loc)
+        text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id, text=t("blank.toast_send_input", locale=loc))
         return
@@ -129,7 +134,7 @@ async def handle_blank_callback(
     if action == "clear_name":
         draft.slug = ""
         draft.awaiting_input = False
-        text, kb = render_blank_wizard(draft, locale=loc)
+        text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id, text=t("blank.toast_name_cleared", locale=loc))
         return
@@ -180,7 +185,9 @@ async def handle_unassigned_callback(
             draft.description = pending[0]
         draft.awaiting_input = False
         draft.menu_message_id = msg_id
-        text, kb = render_blank_wizard(draft, locale=loc)
+        active_host = ctrl.chat_host_id(chat_id, thread_id, user_id=actor_uid)
+        groups = ctrl.project_groups_for_host(active_host)
+        text, kb = render_blank_wizard(draft, groups=groups, locale=loc)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         toast = t(
             "blank.toast_spec_copied" if pending and pending[0] else "blank.toast_blank_opened",

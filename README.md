@@ -51,10 +51,7 @@ cd agy-tg
 uv sync                 # core install (~130 MB idle)
 # uv sync --extra voice # optional: local faster-whisper STT (small int8)
 
-install -d -m 0700 ~/.config/agy-tg
-cp .env.example ~/.config/agy-tg/env
-chmod 0600 ~/.config/agy-tg/env
-$EDITOR ~/.config/agy-tg/env   # set AGY_TG_BOT_TOKEN (and AGY_TG_LOCALE=en|ru)
+uv run agy-tg init      # guided setup: writes ~/.config/agy-tg/env (0600) & runs doctor
 ```
 
 ### 2. Preflight Check, `systemd --user` & Zero-Config Owner Claim
@@ -88,6 +85,7 @@ Give your AI coding agent (Antigravity, Claude Code, Codex, Cursor) this reposit
 
 - **Button-First Navigation:** persistent Reply bar, in-place editable menus, paginated project/model/effort/session/artifact pickers, one-tap `/plan` · `/fix` · `/audit` buttons, optional pinned topic status cards, and live `🌐 EN / RU` per-user language switching.
 - **Resilient Live Turns:** editable progress card with periodic timer, `[🚫 Stop]` cancel, mid-turn steering, fence-safe Markdown chunking, inbound photos/documents, outbound image galleries with lossless `Originals`, and native `ask_question` interactive buttons.
+- **Industrial Self-Update & Release Alerts:** ETag-cached GitHub Release watchdog notifying the owner on new stable releases, plus transactional upgrades from `/access → 🔄 Updates` or `agy-tg update --apply --restart` (active-turns guard, `0600` online SQLite backup, `[voice]` extra preservation, offline `doctor` preflight with automatic rollback, and post-boot confirmation).
 - **Multi-Host Execution Backends (`hosts.toml`):** optionally route owner topics to remote Linux/WSL2 workstations over Zero-Trust SSH (`StrictHostKeyChecking=yes`, reverse-tunnel friendly) with `/host` switching, parallel background turns across hosts, and independent per-host `/quota` tabs. See [config/hosts.toml.example](config/hosts.toml.example) and [docs/how-to/multi-host.md](docs/how-to/multi-host.md).
 - **Local Voice-to-Text:** optional `faster-whisper` (`small`, CPU `int8`) transcribes Telegram `voice`/`audio` locally without external APIs and unloads from RAM automatically after 10 minutes idle.
 
