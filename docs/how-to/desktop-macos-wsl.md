@@ -14,17 +14,15 @@ description: Run agy-tg natively on macOS (launchd) or Windows WSL2, or attach y
 ### 1. Install & Configure
 
 ```bash
-git clone https://github.com/FornaxProject/agy-tg.git
-cd agy-tg
-uv sync
-uv run agy-tg init            # prompts hidden for bot token, auto-detects Homebrew agy & timezone
-uv run agy-tg doctor          # checks LaunchAgent status & local agy
+uv tool install agy-tg        # or: uv tool install 'agy-tg[voice]'
+agy-tg init                   # prompts hidden for bot token, auto-detects Homebrew agy & timezone
+agy-tg doctor                 # checks LaunchAgent status & local agy
 ```
 
 ### 2. Install & Start LaunchAgent
 
 ```bash
-uv run agy-tg setup-service --install   # writes ~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist
+agy-tg setup-service --install   # writes ~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist
 tail -n 40 ~/Library/Logs/agy-tg.out.log
 ```
@@ -36,7 +34,7 @@ Self-updates triggered from Telegram (`/access → 🔄 Updates`) automatically 
 Enable **System Settings → General → Sharing → Remote Login (SSH)** on macOS, then generate a persistent `launchd` reverse tunnel:
 
 ```bash
-uv run agy-tg host tunnel-config macbook --primary my-bridge-server --port 2223 --platform macos
+agy-tg host tunnel-config macbook --primary my-bridge-server --port 2223 --platform macos
 ```
 
 `agy-tg` automatically prefixes remote SSH commands with `/opt/homebrew/bin` and `~/.local/bin`, so Homebrew-installed `agy` and `python3` work over non-interactive SSH without modifying shell rc files.
@@ -66,15 +64,15 @@ schtasks /Create /TN "WSL-agy-tg-keepalive" /SC ONLOGON /RL LIMITED /TR "wsl.exe
 
 ### 3. Run Standalone or Attach as a Remote Host
 
-- **Standalone bridge inside WSL2:** run `uv run agy-tg init` → `uv run agy-tg setup-service --install` → `systemctl --user enable --now agy-tg.service`.
+- **Standalone bridge inside WSL2:** run `uv tool install agy-tg` → `agy-tg init` → `agy-tg setup-service --install` → `systemctl --user enable --now agy-tg.service`.
 - **Remote backend for an always-on Linux server:** install `openssh-server` in WSL2 (listening on `127.0.0.1:22`) and generate both the reverse tunnel unit and Windows keep-alive command:
 
 ```bash
-uv run agy-tg host tunnel-config laptop-wsl --primary my-bridge-server --port 2222 --platform wsl
+agy-tg host tunnel-config laptop-wsl --primary my-bridge-server --port 2222 --platform wsl
 ```
 
 Then register the host on the primary server without restarting the bot:
 
 ```bash
-uv run agy-tg host add laptop-wsl --ssh laptop-wsl --label "Laptop WSL" --reload
+agy-tg host add laptop-wsl --ssh laptop-wsl --label "Laptop WSL" --reload
 ```

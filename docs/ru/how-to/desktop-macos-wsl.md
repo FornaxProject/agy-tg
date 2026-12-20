@@ -14,17 +14,15 @@ description: Запуск agy-tg на macOS (launchd) и Windows WSL2 или п�
 ### 1. Установка и настройка
 
 ```bash
-git clone https://github.com/FornaxProject/agy-tg.git
-cd agy-tg
-uv sync
-uv run agy-tg init            # скрыто запросит токен, сам найдёт agy в Homebrew и таймзону
-uv run agy-tg doctor          # проверит статус LaunchAgent и локальный agy
+uv tool install agy-tg        # или: uv tool install 'agy-tg[voice]'
+agy-tg init                   # скрыто запросит токен, сам найдёт agy в Homebrew и таймзону
+agy-tg doctor                 # проверит статус LaunchAgent и локальный agy
 ```
 
 ### 2. Установка и запуск LaunchAgent
 
 ```bash
-uv run agy-tg setup-service --install   # создаст ~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist
+agy-tg setup-service --install   # создаст ~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist
 tail -n 40 ~/Library/Logs/agy-tg.out.log
 ```
@@ -36,7 +34,7 @@ tail -n 40 ~/Library/Logs/agy-tg.out.log
 Включите **System Settings → General → Sharing → Remote Login (SSH)** и сгенерируйте конфиг обратного туннеля для `launchd`:
 
 ```bash
-uv run agy-tg host tunnel-config macbook --primary my-bridge-server --port 2223 --platform macos
+agy-tg host tunnel-config macbook --primary my-bridge-server --port 2223 --platform macos
 ```
 
 `agy-tg` автоматически подставляет `/opt/homebrew/bin` и `~/.local/bin` в `PATH` удалённых SSH-команд, поэтому `agy` и `python3` из Homebrew работают без правки shell rc-файлов.
@@ -66,15 +64,15 @@ schtasks /Create /TN "WSL-agy-tg-keepalive" /SC ONLOGON /RL LIMITED /TR "wsl.exe
 
 ### 3. Автономный запуск или подключение как удалённого хоста
 
-- **Самостоятельный мост в WSL2:** `uv run agy-tg init` → `uv run agy-tg setup-service --install` → `systemctl --user enable --now agy-tg.service`.
+- **Самостоятельный мост в WSL2:** `uv tool install agy-tg` → `agy-tg init` → `agy-tg setup-service --install` → `systemctl --user enable --now agy-tg.service`.
 - **Удалённый узел для 24/7 Linux-сервера:** поставьте `openssh-server` в WSL2 (на `127.0.0.1:22`) и сгенерируйте конфиг туннеля и команду keep-alive:
 
 ```bash
-uv run agy-tg host tunnel-config laptop-wsl --primary my-bridge-server --port 2222 --platform wsl
+agy-tg host tunnel-config laptop-wsl --primary my-bridge-server --port 2222 --platform wsl
 ```
 
 После чего добавьте узел на основном сервере без рестарта бота:
 
 ```bash
-uv run agy-tg host add laptop-wsl --ssh laptop-wsl --label "Laptop WSL" --reload
+agy-tg host add laptop-wsl --ssh laptop-wsl --label "Laptop WSL" --reload
 ```

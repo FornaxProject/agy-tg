@@ -8,8 +8,10 @@ import shutil
 import sys
 from pathlib import Path
 from typing import Literal
+from xml.sax.saxutils import escape as xml_escape
 
 from agy_tg.host_types import LOCAL_HOST_ID, is_valid_host_id, is_valid_ssh_target
+from agy_tg.version import detect_install_kind
 
 HostPlatform = Literal["linux", "wsl", "macos", "other"]
 TunnelPlatform = Literal["linux", "macos", "wsl"]
@@ -27,7 +29,7 @@ WorkingDirectory={work_dir}
 EnvironmentFile=%h/.config/agy-tg/env
 Environment=PATH={env_path}
 ExecStartPre=-/usr/bin/sudo -n /usr/local/libexec/agy-guest-ctl sync-bin
-ExecStart={uv_exec} run --directory {work_dir} agy-tg
+ExecStart={exec_start}
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
@@ -66,11 +68,61 @@ def service_restart_argv(unit: str) -> list[str]:
     return ["systemctl", "--user", "restart", "--no-block", unit]
 
 
-def render_systemd_unit(work_dir: Path, *, uv_bin: str | None = None) -> str:
-    """Render a portable `systemd --user` unit pointing to `work_dir` and resolved `uv`."""
-    resolved = str(work_dir.expanduser().resolve())
+def _use_package_mode(work_dir: Path, package_mode: bool | None) -> bool:
+    if package_mode is not None:
+        return package_mode
+    if (work_dir / "pyproject.toml").is_file():
+        return False
+    return detect_install_kind() == "package"
+
+
+def _resolve_agy_tg_bin(explicit: str | None, *, fallback: str) -> str:
+    if explicit:
+        return explicit
+    sibling = Path(sys.executable).parent / "agy-tg"
+    which_bin = shutil.which("agy-tg")
+    if sibling.is_file():
+        if which_bin:
+            with contextlib.suppress(OSError):
+                if Path(which_bin).resolve() == sibling.resolve():
+                    return which_bin
+        return str(sibling)
+    return which_bin or fallback
+
+
+def _prepend_bin_dir(path_parts: list[str], binary: str | None) -> None:
+    if binary and Path(binary).is_absolute():
+        bin_dir = str(Path(binary).parent)
+        if bin_dir not in path_parts:
+            path_parts.insert(0, bin_dir)
+
+
+def _resolve_service_argv(
+    resolved_path: Path,
+    *,
+    uv_bin: str | None,
+    uv_fallback: str,
+    package_mode: bool | None,
+    agy_tg_bin: str | None,
+    pkg_fallback: str,
+) -> tuple[list[str], str | None]:
+    if _use_package_mode(resolved_path, package_mode):
+        bin_exec = _resolve_agy_tg_bin(agy_tg_bin, fallback=pkg_fallback)
+        return ([bin_exec, "run"], bin_exec)
     found_uv = uv_bin if uv_bin is not None else shutil.which("uv")
-    uv_exec = found_uv if found_uv else "/usr/bin/env uv"
+    uv_exec = found_uv if found_uv else uv_fallback
+    return ([uv_exec, "run", "--directory", str(resolved_path), "agy-tg"], found_uv)
+
+
+def render_systemd_unit(
+    work_dir: Path,
+    *,
+    uv_bin: str | None = None,
+    package_mode: bool | None = None,
+    agy_tg_bin: str | None = None,
+) -> str:
+    """Render a portable `systemd --user` unit for git checkouts or PyPI/uv-tool installs."""
+    resolved_path = work_dir.expanduser().resolve()
     path_parts = [
         "%h/.local/bin",
         "%h/.local/share/mise/shims",
@@ -78,22 +130,31 @@ def render_systemd_unit(work_dir: Path, *, uv_bin: str | None = None) -> str:
         "/usr/bin",
         "/bin",
     ]
-    if found_uv and Path(found_uv).is_absolute():
-        uv_dir = str(Path(found_uv).parent)
-        if uv_dir not in path_parts:
-            path_parts.insert(0, uv_dir)
+    argv, tracked = _resolve_service_argv(
+        resolved_path,
+        uv_bin=uv_bin,
+        uv_fallback="/usr/bin/env uv",
+        package_mode=package_mode,
+        agy_tg_bin=agy_tg_bin,
+        pkg_fallback="/usr/bin/env agy-tg",
+    )
+    _prepend_bin_dir(path_parts, tracked)
     return _SYSTEMD_UNIT_TEMPLATE.format(
-        work_dir=resolved,
+        work_dir=str(resolved_path),
         env_path=":".join(path_parts),
-        uv_exec=uv_exec,
+        exec_start=" ".join(argv),
     )
 
 
-def render_launchd_plist(work_dir: Path, *, uv_bin: str | None = None) -> str:
+def render_launchd_plist(
+    work_dir: Path,
+    *,
+    uv_bin: str | None = None,
+    package_mode: bool | None = None,
+    agy_tg_bin: str | None = None,
+) -> str:
     """Render a macOS LaunchAgent plist (`~/Library/LaunchAgents/io.fornaxproject.agy-tg.plist`)."""
-    resolved = str(work_dir.expanduser().resolve())
-    found_uv = uv_bin if uv_bin is not None else shutil.which("uv")
-    uv_exec = found_uv if found_uv else "/opt/homebrew/bin/uv"
+    resolved_path = work_dir.expanduser().resolve()
     home = str(Path.home())
     path_parts = [
         f"{home}/.local/bin",
@@ -103,11 +164,17 @@ def render_launchd_plist(work_dir: Path, *, uv_bin: str | None = None) -> str:
         "/usr/bin",
         "/bin",
     ]
-    if found_uv and Path(found_uv).is_absolute():
-        uv_dir = str(Path(found_uv).parent)
-        if uv_dir not in path_parts:
-            path_parts.insert(0, uv_dir)
+    prog_args, tracked = _resolve_service_argv(
+        resolved_path,
+        uv_bin=uv_bin,
+        uv_fallback="/opt/homebrew/bin/uv",
+        package_mode=package_mode,
+        agy_tg_bin=agy_tg_bin,
+        pkg_fallback=f"{home}/.local/bin/agy-tg",
+    )
+    _prepend_bin_dir(path_parts, tracked)
     log_dir = f"{home}/Library/Logs"
+    args_xml = "\n".join(f"    <string>{xml_escape(arg)}</string>" for arg in prog_args)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -115,28 +182,24 @@ def render_launchd_plist(work_dir: Path, *, uv_bin: str | None = None) -> str:
   <key>Label</key>
   <string>{LAUNCHD_LABEL}</string>
   <key>WorkingDirectory</key>
-  <string>{resolved}</string>
+  <string>{xml_escape(str(resolved_path))}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{uv_exec}</string>
-    <string>run</string>
-    <string>--directory</string>
-    <string>{resolved}</string>
-    <string>agy-tg</string>
+{args_xml}
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>{":".join(path_parts)}</string>
+    <string>{xml_escape(":".join(path_parts))}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>{log_dir}/agy-tg.out.log</string>
+  <string>{xml_escape(log_dir)}/agy-tg.out.log</string>
   <key>StandardErrorPath</key>
-  <string>{log_dir}/agy-tg.err.log</string>
+  <string>{xml_escape(log_dir)}/agy-tg.err.log</string>
 </dict>
 </plist>
 """

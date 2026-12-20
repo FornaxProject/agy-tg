@@ -2,6 +2,14 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.6.1] - 2026-12-20
+
+### Fixed
+- **PyPI / `uv tool` User Service Generation (`service_mgr.py`, `cli.py`):** `agy-tg setup-service` and `agy-tg setup-systemd` now auto-detect packaged installs (`detect_install_kind() == "package"` without a local `pyproject.toml`) and render direct binary invocation (`ExecStart=<agy-tg> run` for `systemd` and `[<agy-tg>, "run"]` for macOS `launchd`) with `WorkingDirectory=$HOME`, instead of failing with `uv run --directory` outside a git checkout.
+
+### Changed
+- **Documentation & Badges Sync:** added live PyPI and GHCR badges to `README.md` / `README.ru.md` and updated `docs/{,ru/}index.md`, `docs/{,ru/}how-to/agent-install.md`, `docs/{,ru/}how-to/desktop-macos-wsl.md`, and `AGENTS.md` to showcase one-command `uv tool install agy-tg`, `agy-tg setup-service`, and `ghcr.io/fornaxproject/agy-tg`.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

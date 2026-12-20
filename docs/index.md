@@ -40,13 +40,15 @@ features:
 
 ## Quick Start
 
+Install from [PyPI](https://pypi.org/project/agy-tg/) in one command (Linux, macOS, or Windows WSL2):
+
 ```bash
-git clone https://github.com/FornaxProject/agy-tg.git
-cd agy-tg
-uv sync --extra voice   # omit --extra voice for ~130 MB core-only install
-cp .env.example ~/.config/agy-tg/env && chmod 0600 ~/.config/agy-tg/env
-uv run agy-tg           # prints a 10-minute /start claim_<token> link
+uv tool install agy-tg            # or: uv tool install 'agy-tg[voice]'
+agy-tg init                       # writes ~/.config/agy-tg/env (0600) + runs doctor
+agy-tg setup-service --install    # installs systemd (Linux/WSL2) or launchd (macOS)
 ```
+
+Or run the signed container image (`ghcr.io/fornaxproject/agy-tg:latest`) or clone from source — see the [Quick Start guide](how-to/quick-start.md).
 
 ## Interface Preview
 
@@ -58,7 +60,7 @@ uv run agy-tg           # prints a 10-minute /start claim_<token> link
 
 | Section | Start Here |
 | :--- | :--- |
-| **How-To Guides** | [Quick Start & Systemd](how-to/quick-start.md) · [Multi-User Bubblewrap Isolation](how-to/multi-user-isolation.md) · [Local Voice STT](how-to/voice-stt.md) |
-| **Explanation** | [Architecture & Security Model](explanation/architecture.md) · [ADR-0001: Multi-User Isolation](adr/0001-multi-user-isolation.md) |
+| **How-To Guides** | [Quick Start & PyPI/Docker](how-to/quick-start.md) · [Desktop (macOS & WSL2)](how-to/desktop-macos-wsl.md) · [Multi-Host SSH](how-to/multi-host.md) · [Multi-User Bubblewrap Isolation](how-to/multi-user-isolation.md) · [Local Voice STT](how-to/voice-stt.md) · [Agent-First Install](how-to/agent-install.md) |
+| **Explanation** | [Architecture & Security Model](explanation/architecture.md) · [ADR-0001: Multi-User Isolation](adr/0001-multi-user-isolation.md) · [ADR-0005: Status, Recovery & Distribution](adr/0005-status-recovery-and-oss-distribution.md) |
 | **Reference** | [Configuration & Environment](reference/configuration.md) |
 | **Project** | [Roadmap](roadmap.md) · [AGENTS.md](https://github.com/FornaxProject/agy-tg/blob/main/AGENTS.md) · [Security Policy](https://github.com/FornaxProject/agy-tg/blob/main/SECURITY.md) |

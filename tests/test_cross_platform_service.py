@@ -104,3 +104,40 @@ async def test_doctor_macos_uses_launchd_and_flags_guest_sandbox(
     assert by_name["launchd_agent"].status == "warn"
     assert by_name["guest_sandbox"].status == "fail"
     assert "Linux" in by_name["guest_sandbox"].detail
+
+
+def test_package_mode_renders_direct_binary_for_systemd_and_launchd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unit = render_systemd_unit(tmp_path, package_mode=True, agy_tg_bin="/home/u/.local/bin/agy-tg")
+    assert "ExecStart=/home/u/.local/bin/agy-tg run" in unit
+    assert "--directory" not in unit
+    assert "/home/u/.local/bin" in unit
+
+    plist = render_launchd_plist(
+        tmp_path, package_mode=True, agy_tg_bin="/Users/u/.local/bin/agy-tg"
+    )
+    root = ET.fromstring(plist)
+    strings = [el.text for el in root.findall(".//array/string")]
+    assert strings == ["/Users/u/.local/bin/agy-tg", "run"]
+
+    # Auto-detection: package install without pyproject.toml uses direct binary,
+    # while explicit checkout with pyproject.toml falls back to `uv run --directory`.
+    monkeypatch.setattr("agy_tg.service_mgr.detect_install_kind", lambda: "package")
+    monkeypatch.setattr("agy_tg.cli.detect_install_kind", lambda: "package")
+    monkeypatch.setattr(
+        "agy_tg.service_mgr.sys.executable", str(tmp_path / "isolated" / "bin" / "python")
+    )
+    monkeypatch.setattr("agy_tg.service_mgr.shutil.which", lambda name: f"/opt/bin/{name}")
+
+    rc = run_cli(["setup-service", "--platform", "systemd"])
+    assert rc == 0
+    out_pkg = capsys.readouterr().out
+    assert "ExecStart=/opt/bin/agy-tg run" in out_pkg
+    assert "--directory" not in out_pkg
+
+    checkout_dir = tmp_path / "checkout"
+    checkout_dir.mkdir()
+    (checkout_dir / "pyproject.toml").write_text("[project]\nname='agy-tg'\n", encoding="utf-8")
+    unit_git = render_systemd_unit(checkout_dir, uv_bin="/usr/local/bin/uv")
+    assert f"ExecStart=/usr/local/bin/uv run --directory {checkout_dir} agy-tg" in unit_git

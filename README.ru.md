@@ -12,6 +12,8 @@
 
 <p>
   <a href="https://github.com/FornaxProject/agy-tg/releases"><img src="https://img.shields.io/github/v/release/FornaxProject/agy-tg?style=flat-square&color=c2410c&label=release" alt="Release"></a>
+  <a href="https://pypi.org/project/agy-tg/"><img src="https://img.shields.io/pypi/v/agy-tg?style=flat-square&color=c2410c&label=pypi" alt="PyPI"></a>
+  <a href="https://github.com/FornaxProject/agy-tg/pkgs/container/agy-tg"><img src="https://img.shields.io/badge/ghcr.io-agy--tg-1f2229?style=flat-square&logo=docker&logoColor=2dd4bf" alt="GHCR"></a>
   <a href="https://github.com/FornaxProject/agy-tg/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/FornaxProject/agy-tg/ci.yml?style=flat-square&color=0f766e&label=ci" alt="CI Status"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.13%2B%20%7C%20uv-1f2229?style=flat-square&logo=python&logoColor=fb923c" alt="Python 3.13+"></a>
   <a href="deploy/guest/install-guest.sh"><img src="https://img.shields.io/badge/sandbox-Linux%20%2B%20Bubblewrap-1f2229?style=flat-square&logo=linux&logoColor=2dd4bf" alt="Linux + Bubblewrap"></a>
@@ -40,7 +42,7 @@
 
 ### Требования
 
-- Linux-хост с **Python 3.13+**, [`uv`](https://docs.astral.sh/uv/) и авторизованным `agy` CLI (`~/.local/bin/agy`).
+- Linux, macOS или Windows (WSL2) хост с **Python 3.13+**, [`uv`](https://docs.astral.sh/uv/) и авторизованным `agy` CLI (`~/.local/bin/agy`).
 - Токен Telegram-бота от `@BotFather`.
 
 ### 1. Установка и настройка

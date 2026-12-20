@@ -171,8 +171,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _default_service_dir() -> Path:
+    return Path.home() if detect_install_kind() == "package" else Path.cwd()
+
+
 def _cmd_setup_systemd(args: argparse.Namespace) -> int:
-    work_dir: Path = args.work_dir if args.work_dir is not None else Path.cwd()
+    work_dir: Path = args.work_dir if args.work_dir is not None else _default_service_dir()
     unit_text = render_systemd_unit(work_dir)
     if not args.install:
         sys.stdout.write(unit_text)
@@ -201,7 +205,7 @@ def _cmd_setup_service(args: argparse.Namespace) -> int:
         plat = "launchd" if detect_platform() == "macos" else "systemd"
     if plat == "systemd":
         return _cmd_setup_systemd(args)
-    work_dir: Path = args.work_dir if args.work_dir is not None else Path.cwd()
+    work_dir: Path = args.work_dir if args.work_dir is not None else _default_service_dir()
     plist_text = render_launchd_plist(work_dir)
     if not args.install:
         sys.stdout.write(plist_text)

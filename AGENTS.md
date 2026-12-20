@@ -34,6 +34,6 @@ task ci      # gitleaks + uv lock --check + task check
 
 If you were asked by a user to **install, configure, or connect a remote SSH host** for `agy-tg` (rather than modify its source code), follow the deterministic agent runbook in [docs/how-to/agent-install.md](docs/how-to/agent-install.md):
 
-1. Install dependencies with `uv sync` (or `uv sync --extra voice`), prepare `~/.config/agy-tg/env` (`chmod 0600`), and ask the user **only** for `AGY_TG_BOT_TOKEN` (never print or log the token).
-2. Verify everything non-interactively with `uv run agy-tg doctor --json` until `"ok": true`.
-3. Generate and install the user service with `uv run agy-tg setup-systemd --install`, enable it + `loginctl enable-linger "$USER"`, and extract the one-time `FIRST-RUN OWNER CLAIM` link from `journalctl --user -u agy-tg.service` for the user to tap in Telegram.
+1. Install from PyPI with `uv tool install agy-tg` (or `uv tool install 'agy-tg[voice]'`; or `uv sync` in a git checkout), prepare `~/.config/agy-tg/env` (`chmod 0600`) via `agy-tg init`, and ask the user **only** for `AGY_TG_BOT_TOKEN` (never print or log the token).
+2. Verify everything non-interactively with `agy-tg doctor --json` until `"ok": true`.
+3. Generate and install the user service with `agy-tg setup-service --install` (auto-detects `systemd` on Linux/WSL2 and `launchd` on macOS, plus package vs git-checkout mode), enable it + `loginctl enable-linger "$USER"` on Linux/WSL2, and extract the one-time `FIRST-RUN OWNER CLAIM` link for the user to tap in Telegram.
