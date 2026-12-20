@@ -4,7 +4,7 @@
 
 FROM python:3.13-slim-bookworm AS builder
 
-COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.10.12 /uv /usr/local/bin/uv
 
 ARG INSTALL_VOICE=false
 ARG AGY_TG_VERSION=0.0.0
@@ -43,8 +43,8 @@ WORKDIR /home/agy
 ENV PATH="/app/.venv/bin:/home/agy/.local/bin:/usr/local/bin:/usr/bin:/bin" \
     PYTHONUNBUFFERED=1
 
-HEALTHCHECK --interval=60s --timeout=10s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import pathlib, sys; sys.exit(0 if pathlib.Path('/home/agy/.local/share/agy-tg/state.db').is_file() else 1)"]
+HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
+    CMD ["python", "-c", "import pathlib, sys, time; p = pathlib.Path('/home/agy/.local/share/agy-tg/heartbeat'); sys.exit(0 if p.is_file() and (time.time() - p.stat().st_mtime) < 120 else 1)"]
 
 ENTRYPOINT ["agy-tg"]
 CMD ["run"]

@@ -46,6 +46,7 @@ async def run_polling(
     config: PollingConfig | None = None,
     stop_event: asyncio.Event | None = None,
     initial_offset: int | None = None,
+    on_poll_ok: Callable[[], None] | None = None,
 ) -> int | None:
     """Poll Telegram updates until stop_event is set; return the last processed offset."""
     cfg = config or PollingConfig()
@@ -82,6 +83,9 @@ async def run_polling(
                     break
                 updates = poll_task.result()
             backoff = cfg.initial_backoff_seconds
+            if on_poll_ok is not None:
+                with contextlib.suppress(Exception):
+                    on_poll_ok()
         except TelegramApiError as exc:
             log.warning("telegram_poll_error", error=str(exc), backoff_seconds=backoff)
             if await _sleep_or_stop(stop_event, backoff):

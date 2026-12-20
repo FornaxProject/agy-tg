@@ -21,6 +21,8 @@ from agy_tg.ui_menus import (
     reply_keyboard,
     session_display_label,
 )
+from agy_tg.updater_ui import render_update_screen
+from agy_tg.version import detect_install_kind
 
 if TYPE_CHECKING:
     from agy_tg.handlers import BridgeController
@@ -100,7 +102,7 @@ async def dispatch_draft_input(
 
 
 _OWNER_ONLY_CMDS: frozenset[str] = frozenset(
-    {"/blank", "/create", "/new", "/model", "/effort", "/access", "/host", "/status"}
+    {"/blank", "/create", "/new", "/model", "/effort", "/access", "/host", "/status", "/update"}
 )
 
 
@@ -144,6 +146,19 @@ async def dispatch_command(
     if cmd == "/status":
         ctrl.cancel_draft_input(chat_id, thread_id)
         await ctrl.send_screen(chat_id, thread_id, build_status_screen(ctrl, user_id=user_id))
+        return True
+
+    if cmd == "/update":
+        ctrl.cancel_draft_input(chat_id, thread_id)
+        res = await ctrl.release_checker.check(force=True)
+        screen = render_update_screen(
+            res,
+            install_kind=detect_install_kind(),
+            active_turns=ctrl.total_active_tasks(),
+            allow_self_apply=ctrl.cfg.update_allow_self_apply,
+            locale=loc,
+        )
+        await ctrl.send_screen(chat_id, thread_id, screen)
         return True
 
     if cmd == "/access":

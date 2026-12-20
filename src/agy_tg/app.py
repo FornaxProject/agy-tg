@@ -403,12 +403,21 @@ async def run() -> None:
             if cfg.worker_idle_ttl_sec > 0 or cfg.guest_idle_shutdown_sec > 0
             else None
         )
+        heartbeat_path = cfg.db_path.parent / "heartbeat"
+
+        def _touch_heartbeat() -> None:
+            with contextlib.suppress(OSError):
+                heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+                heartbeat_path.touch()
+
+        _touch_heartbeat()
         try:
             await run_polling(
                 tg,
                 controller.handle_update,
                 config=PollingConfig(allowed_updates=("message", "callback_query")),
                 stop_event=stop_event,
+                on_poll_ok=_touch_heartbeat,
             )
         finally:
             watchdog.cancel()

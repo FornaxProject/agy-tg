@@ -20,9 +20,11 @@ services:
       AGY_TG_GUEST_ENABLED: "false"
       AGY_TG_UPDATE_ALLOW_SELF_APPLY: "false"
     volumes:
-      - ${HOME}/.config/agy-tg:/home/agy/.config/agy-tg:ro
+      - ${HOME}/.config/agy-tg:/home/agy/.config/agy-tg
       - ${HOME}/.local/share/agy-tg:/home/agy/.local/share/agy-tg
       - ${HOME}/.gemini:/home/agy/.gemini
-      - ${HOME}/.local/bin/agy:/home/agy/.local/bin/agy:ro
       - ${HOME}/.ssh:/home/agy/.ssh:ro
       - ${HOME}/projects:/home/agy/projects
+      # Optional: bind-mount a standalone local `agy` ELF binary (not needed for remote-SSH-only hosts).
+      # If ~/.local/bin/agy is a symlink to a host directory outside the container, use remote SSH hosts instead.
+      # - ${HOME}/.local/bin/agy:/home/agy/.local/bin/agy:ro

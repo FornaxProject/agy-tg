@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -52,6 +53,16 @@ def is_uv_tool_env(executable: Path | None = None) -> bool:
     return "/uv/tools/" in exe_str or (Path(sys.prefix) / "uv-receipt.toml").is_file()
 
 
+def format_pkg_spec(spec: str, *, voice_extra: bool) -> str:
+    """Format a valid PEP 508 requirement for a local wheel path or pinned version."""
+    pkg = "agy-tg[voice]" if voice_extra else "agy-tg"
+    if spec.endswith(".whl"):
+        return f"{pkg} @ {Path(spec).resolve().as_uri()}"
+    if spec.startswith("agy-tg=="):
+        return f"{pkg}=={spec.removeprefix('agy-tg==')}"
+    return f"{spec}[voice]" if voice_extra else spec
+
+
 def build_pkg_install_argv(
     spec: str,
     *,
@@ -60,10 +71,20 @@ def build_pkg_install_argv(
     python_exe: str | None = None,
 ) -> list[str]:
     """Build argv to install a verified wheel or rollback version without shell=True."""
-    target = f"{spec}[voice]" if voice_extra else spec
+    target = format_pkg_spec(spec, voice_extra=voice_extra)
     if is_uv_tool:
         return ["uv", "tool", "install", "--force", "--reinstall", target]
     return ["uv", "pip", "install", "--python", python_exe or sys.executable, "--reinstall", target]
+
+
+def _preflight_doctor_argv(*, is_uv_tool: bool) -> list[str]:
+    if is_uv_tool:
+        if found := shutil.which("agy-tg"):
+            return [found, "doctor", "--json", "--offline"]
+        sibling = Path(sys.executable).parent / "agy-tg"
+        if sibling.is_file():
+            return [str(sibling), "doctor", "--json", "--offline"]
+    return [sys.executable, "-m", "agy_tg", "doctor", "--json", "--offline"]
 
 
 async def _download_bytes(
@@ -149,9 +170,7 @@ async def apply_package_update(
                 detail=f"pkg_install_failed: {scrub_sensitive_text(err.strip())[:120]}",
             )
 
-    rc, doc_out, doc_err = await runner(
-        [sys.executable, "-m", "agy_tg.app", "doctor", "--json", "--offline"], None, 30.0
-    )
+    rc, doc_out, doc_err = await runner(_preflight_doctor_argv(is_uv_tool=use_tool), None, 30.0)
     if not _doctor_json_ok(rc, doc_out):
         rolled = False
         if cur_ver and cur_ver != "0.0.0" and "+" not in cur_ver:

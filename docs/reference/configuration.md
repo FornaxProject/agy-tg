@@ -71,7 +71,7 @@ Owner-only background GitHub Release checker (ETag + rate-limit backoff) and tra
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AGY_TG_UPDATE_CHECK_ENABLED` | `true` | Enable background GitHub Release notifications to the owner |
-| `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` | `21600` | Check interval in seconds (6 hours; `0` disables background loop) |
+| `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` | `3600` | Check interval in seconds (1 hour, ETag-cached; `0` disables background loop) |
 | `AGY_TG_UPDATE_REPO` | `FornaxProject/agy-tg` | GitHub `owner/repo` queried for `/releases/latest` |
 | `AGY_TG_UPDATE_SYSTEMD_UNIT` | `agy-tg.service` | User systemd unit restarted via `systemctl --user restart --no-block` |
 | `AGY_TG_UPDATE_ALLOW_SELF_APPLY` | `true` | Allow applying verified Git tag upgrades from the Telegram Admin UI |

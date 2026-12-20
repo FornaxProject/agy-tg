@@ -14,6 +14,7 @@ import pytest
 from agy_tg.updater_pkg import (
     apply_package_update,
     build_pkg_install_argv,
+    format_pkg_spec,
     parse_sha256sums,
     verify_wheel_sha256,
 )
@@ -36,11 +37,17 @@ def test_sha256sums_parser_and_verification(tmp_path: Path) -> None:
     assert parse_sha256sums(sums) == {"agy_tg-1.6.0-py3-none-any.whl": digest}
     assert verify_wheel_sha256(whl, sums) is True
     assert verify_wheel_sha256(whl, "0" * 64 + "  agy_tg-1.6.0-py3-none-any.whl\n") is False
-    assert build_pkg_install_argv("/tmp/a.whl", voice_extra=True, is_uv_tool=True)[:4] == [
+    assert format_pkg_spec("/tmp/a.whl", voice_extra=False) == "agy-tg @ file:///tmp/a.whl"
+    assert format_pkg_spec("/tmp/a.whl", voice_extra=True) == "agy-tg[voice] @ file:///tmp/a.whl"
+    assert format_pkg_spec("agy-tg==1.5.1", voice_extra=True) == "agy-tg[voice]==1.5.1"
+    argv = build_pkg_install_argv("/tmp/a.whl", voice_extra=True, is_uv_tool=True)
+    assert argv == [
         "uv",
         "tool",
         "install",
         "--force",
+        "--reinstall",
+        "agy-tg[voice] @ file:///tmp/a.whl",
     ]
 
 
@@ -130,10 +137,10 @@ async def test_apply_package_update_happy_path_and_rollback(
         "v1.6.0",
         repo="FornaxProject/agy-tg",
         db_path=db,
-        voice_extra=False,
+        voice_extra=True,
         is_uv_tool=True,
         cmd_runner=bad_doctor,
         transport=httpx.MockTransport(handler),
     )
     assert rb_res.ok is False and rb_res.rolled_back is True
-    assert any("agy-tg==1.5.1" in " ".join(c) for c in seen_rb)
+    assert any("agy-tg[voice]==1.5.1" in " ".join(c) for c in seen_rb)

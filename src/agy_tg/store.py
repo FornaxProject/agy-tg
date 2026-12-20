@@ -343,9 +343,41 @@ class SessionStore:
             params,
         )
         self._conn.commit()
+        self.prune_history(user_id=user_id)
         rec = self.get(chat_id, thread_id)
         assert rec is not None
         return rec
+
+    def prune_history(self, *, user_id: int | None = None, max_per_user: int = 500) -> int:
+        """Keep at most `max_per_user` newest non-active history rows per user."""
+        limit = max(1, max_per_user)
+        if user_id is not None:
+            cur = self._conn.execute(
+                """
+                DELETE FROM session_history
+                WHERE user_id = ?
+                  AND session_id NOT IN (SELECT session_id FROM sessions)
+                  AND session_id NOT IN (
+                      SELECT session_id FROM session_history
+                      WHERE user_id = ?
+                      ORDER BY updated_at DESC
+                      LIMIT ?
+                  )
+                """,
+                (user_id, user_id, limit),
+            )
+            deleted = max(0, cur.rowcount)
+            if deleted:
+                self._conn.commit()
+            return deleted
+        total = 0
+        uids = [
+            int(r[0])
+            for r in self._conn.execute("SELECT DISTINCT user_id FROM session_history").fetchall()
+        ]
+        for uid in uids:
+            total += self.prune_history(user_id=uid, max_per_user=limit)
+        return total
 
     def delete(self, chat_id: int, thread_id: int, *, drop_history: bool = True) -> None:
         rec = self.get(chat_id, thread_id)

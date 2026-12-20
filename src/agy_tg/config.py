@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     hosts_json: str | None = None
     host_health_interval_sec: int = 60
     update_check_enabled: bool = True
-    update_check_interval_sec: int = 21600
+    update_check_interval_sec: int = 3600
     update_repo: str = "FornaxProject/agy-tg"
     update_systemd_unit: str = "agy-tg.service"
     update_allow_self_apply: bool = True

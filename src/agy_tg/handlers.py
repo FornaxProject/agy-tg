@@ -50,6 +50,21 @@ log = structlog.get_logger(__name__)
 Screen = tuple[str, dict[str, Any]]
 
 
+class _BoundedDict[K, V](dict[K, V]):
+    """LRU-ordered dict with a fixed ceiling to bound abandoned UI state in RAM."""
+
+    def __init__(self, maxlen: int = 64) -> None:
+        super().__init__()
+        self._maxlen = max(1, maxlen)
+
+    def __setitem__(self, key: K, value: V) -> None:
+        if key in self:
+            super().__delitem__(key)
+        super().__setitem__(key, value)
+        while len(self) > self._maxlen:
+            self.pop(next(iter(self)), None)
+
+
 class BridgeController:
     """Routes Telegram updates to per-topic ACP sessions with non-blocking turns."""
 
@@ -121,7 +136,7 @@ class BridgeController:
             guest_idle_shutdown_sec=settings.guest_idle_shutdown_sec,
         )
         self.project_index: list[str] = []
-        self.drafts: dict[tuple[int, int], ProjectDraft] = {}
+        self.drafts: dict[tuple[int, int], ProjectDraft] = _BoundedDict(64)
         self.pending_prompts: dict[
             tuple[int, int],
             tuple[
@@ -131,8 +146,8 @@ class BridgeController:
                 list[dict[str, Any]],
                 list[dict[str, Any]],
             ],
-        ] = {}
-        self.active_questions: dict[tuple[int, int], QuestionSession] = {}
+        ] = _BoundedDict(64)
+        self.active_questions: dict[tuple[int, int], QuestionSession] = _BoundedDict(64)
         self.original_batches: dict[str, tuple[int, str, list[str]]] = {}
         self._batch_seq = 0
         self._media_groups = MediaGroupBuffer(
@@ -432,7 +447,10 @@ class BridgeController:
         return self._find_active_turn_key(chat_id, thread_id, session_id=session_id) is not None
 
     def get_or_create_draft(self, chat_id: int, thread_id: int) -> ProjectDraft:
-        return self.drafts.setdefault((chat_id, thread_id), ProjectDraft())
+        key = (chat_id, thread_id)
+        if key not in self.drafts:
+            self.drafts[key] = ProjectDraft()
+        return self.drafts[key]
 
     def cancel_draft_input(self, chat_id: int, thread_id: int) -> None:
         if (draft := self.drafts.get((chat_id, thread_id))) is not None:

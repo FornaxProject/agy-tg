@@ -71,7 +71,7 @@ description: Справочник всех переменных AGY_TG_*, заг
 | Переменная | По умолчанию | Описание |
 | --- | --- | --- |
 | `AGY_TG_UPDATE_CHECK_ENABLED` | `true` | Включить фоновые уведомления владельцу о новых релизах |
-| `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` | `21600` | Интервал проверок в секундах (6 часов; `0` отключает фоновый цикл) |
+| `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` | `3600` | Интервал проверок в секундах (1 час, кэшируется по ETag; `0` отключает фоновый цикл) |
 | `AGY_TG_UPDATE_REPO` | `FornaxProject/agy-tg` | Репозиторий GitHub `owner/repo` для `/releases/latest` |
 | `AGY_TG_UPDATE_SYSTEMD_UNIT` | `agy-tg.service` | Пользовательский юнит для `systemctl --user restart --no-block` |
 | `AGY_TG_UPDATE_ALLOW_SELF_APPLY` | `true` | Разрешить запуск обновления из Админ-UI в Telegram |

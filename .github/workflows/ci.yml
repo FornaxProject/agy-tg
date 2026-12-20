@@ -19,12 +19,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
 
@@ -41,6 +41,23 @@ jobs:
 
       - name: Run pytest
         run: uv run pytest -v
+
+      - name: Wheel & uv tool package smoke test
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "${TMP_DIR}"' EXIT
+          uv build --wheel --out-dir "${TMP_DIR}/dist"
+          WHL="$(ls "${TMP_DIR}/dist"/*.whl | head -n 1)"
+          UV_TOOL_DIR="${TMP_DIR}/tools" UV_TOOL_BIN_DIR="${TMP_DIR}/bin" \
+            uv tool install --force --reinstall "agy-tg @ file://${WHL}"
+          "${TMP_DIR}/bin/agy-tg" --version
+          UNIT="$("${TMP_DIR}/bin/agy-tg" setup-service --platform systemd)"
+          echo "$UNIT" | grep -q "ExecStart=.*agy-tg run"
+          ! echo "$UNIT" | grep -q -- "--directory"
+          PLIST="$("${TMP_DIR}/bin/agy-tg" setup-service --platform launchd)"
+          echo "$PLIST" | grep -q "<string>run</string>"
+          "${TMP_DIR}/bin/agy-tg" doctor --json --offline >/dev/null || true
 
       - name: Dependency vulnerability scan (pip-audit)
         run: uvx pip-audit
@@ -71,12 +88,12 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
 
       - name: Build sdist & wheel + SHA256SUMS
         run: |
@@ -103,7 +120,7 @@ jobs:
           done
 
       - name: Attest SLSA Build Provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/*.whl
@@ -111,7 +128,7 @@ jobs:
             dist/SHA256SUMS.txt
 
       - name: Upload built dist for PyPI Trusted Publishing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: python-dist
           path: |
@@ -146,7 +163,7 @@ jobs:
       id-token: write
     steps:
       - name: Download signed release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: python-dist
           path: dist/
@@ -164,15 +181,15 @@ jobs:
       packages: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -180,7 +197,7 @@ jobs:
 
       - name: Build and push OCI image
         id: build-image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true

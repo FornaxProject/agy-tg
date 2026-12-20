@@ -2,6 +2,23 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.6.2] - 2026-12-20
+
+### Added
+- **Owner `/update` Command (`screen_router.py`):** direct owner-only shortcut to force-check GitHub Releases and open the in-bot update screen.
+- **`python -m agy_tg` Entrypoint (`__main__.py`):** enables standard module invocation across packaged and virtual environments.
+- **Polling Liveness Heartbeat (`polling.py`, `app.py`, `Dockerfile`):** refreshes `~/.local/share/agy-tg/heartbeat` on every successful Telegram `getUpdates` poll, powering a real liveness `HEALTHCHECK` (`mtime < 120s`) in the OCI container image.
+- **CI Wheel & `uv tool install` Smoke Test (`.github/workflows/ci.yml`):** builds a real wheel on every push/PR, installs it into an isolated `uv tool` environment, and verifies `agy-tg --version`, `setup-service` (`systemd`/`launchd` direct-binary output), and `doctor --json --offline`.
+
+### Fixed
+- **PEP 508 Wheel & Rollback Specs (`updater_pkg.py`):** formatted local wheel installs as `agy-tg[voice] @ file://...` and version rollbacks as `agy-tg[voice]==X.Y.Z` (fixing invalid `agy-tg==X.Y.Z[voice]`), and switched post-install preflight to invoke the freshly installed `agy-tg` binary / `python -m agy_tg`.
+- **Docker Compose Ergonomics (`deploy/docker/docker-compose.yml`, `Dockerfile`):** upgraded builder `uv` to `0.10.12`, allowed writing `hosts.toml` inside `~/.config/agy-tg`, and documented optional standalone ELF `agy` mounting vs remote-SSH-only containers.
+- **Long-Uptime Memory & History Bounds (`handlers.py`, `store.py`):** bounded abandoned in-memory `drafts`, `pending_prompts`, and `active_questions` dicts (LRU cap 64) and added automatic `session_history` pruning (retaining the 500 newest entries per user plus all active `sessions`).
+
+### Changed
+- **Faster ETag-Cached Release Notifications (`config.py`):** lowered default `AGY_TG_UPDATE_CHECK_INTERVAL_SEC` from `21600` (6h) to `3600` (1h, conditional `304 Not Modified`).
+- **GitHub Actions Node 24 Modernization (`.github/workflows/ci.yml`, `pages.yml`):** upgraded all workflow actions (`checkout@v7`, `setup-uv@v7`, `attest-build-provenance@v4`, `upload-artifact@v7`, `download-artifact@v8`, `docker/*`, `setup-node@v7`, `*-pages@v5`) and fixed `pages.yml` `workflow_run` trigger name to `"CI & Release"`.
+
 ## [1.6.1] - 2026-12-20
 
 ### Fixed
