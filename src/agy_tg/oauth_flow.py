@@ -135,24 +135,29 @@ class OAuthLoginManager:
         thread_id: int,
         profile: str,
         *,
+        custom_cmd: tuple[str, ...] | None = None,
         ttl_sec: float = 300.0,
         locale: str = "en",
     ) -> str:
-        """Spawn `agy acp --login` for profile and return the Google OAuth PKCE URL."""
-        if profile not in ("admin", "guest"):
+        """Spawn `agy acp --login` for profile (or remote SSH host) and return PKCE URL."""
+        if custom_cmd is None and profile not in ("admin", "guest"):
             raise ValueError(f"Unknown OAuth profile: {profile}")
         if profile == "guest" and not self._cfg.guest_enabled:
             raise RuntimeError(t("auth.guest_disabled_err", locale=locale))
         await self.cancel(chat_id, thread_id)
 
-        cmd = self._admin_login_cmd if profile == "admin" else self._guest_login_cmd
+        cmd = (
+            custom_cmd
+            if custom_cmd is not None
+            else (self._admin_login_cmd if profile == "admin" else self._guest_login_cmd)
+        )
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        url = await self._read_oauth_url(proc, timeout=15.0)
+        url = await self._read_oauth_url(proc, timeout=20.0 if custom_cmd is not None else 15.0)
         if url is None:
             await _terminate_proc(proc)
             raise RuntimeError(t("auth.oauth_no_url", locale=locale))

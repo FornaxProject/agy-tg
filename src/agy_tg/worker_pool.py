@@ -38,6 +38,10 @@ class WorkerPool:
         self._lock = asyncio.Lock()
         self.loaded_sessions: OrderedDict[str, float] = OrderedDict()
 
+    def set_max_live_workers(self, cap: int) -> None:
+        """Update the live worker capacity cap at runtime (e.g. on hosts.toml reload)."""
+        self._max_live_workers = max(1, cap)
+
     def sync_epoch(self) -> None:
         """Clear cached live workers whenever the ACP subprocess restarts."""
         if self._acp.process_epoch != self._acp_epoch:

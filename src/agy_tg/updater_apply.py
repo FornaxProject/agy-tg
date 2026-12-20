@@ -6,13 +6,13 @@ import asyncio
 import contextlib
 import importlib.util
 import json
-import os
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from agy_tg.auth import scrub_sensitive_text
+from agy_tg.service_mgr import is_running_under_service_manager, service_restart_argv
 from agy_tg.updater_state import (
     PendingUpdate,
     backup_sqlite_db,
@@ -61,8 +61,8 @@ def has_voice_extra() -> bool:
 
 
 def is_running_under_systemd() -> bool:
-    """Return True when the current process runs inside a systemd service unit."""
-    return bool(os.environ.get("INVOCATION_ID"))
+    """Return True when running under systemd (`INVOCATION_ID`) or macOS launchd."""
+    return is_running_under_service_manager()
 
 
 async def default_cmd_runner(
@@ -205,11 +205,11 @@ async def apply_git_update(
 async def trigger_systemd_restart(
     unit: str, *, cmd_runner: CmdRunner | None = None
 ) -> tuple[bool, str]:
-    """Ask systemd --user to restart `unit` asynchronously (--no-block avoids self-deadlock)."""
+    """Ask systemd --user (or macOS launchd) to restart the service asynchronously."""
     if not _UNIT_NAME_RE.match(unit):
         return (False, "invalid_unit_name")
     runner = cmd_runner or default_cmd_runner
-    rc, _, err = await runner(["systemctl", "--user", "restart", "--no-block", unit], None, 15.0)
+    rc, _, err = await runner(service_restart_argv(unit), None, 15.0)
     if rc != 0:
         return (False, scrub_sensitive_text(err.strip())[:160] or f"exit {rc}")
     return (True, "restarting")

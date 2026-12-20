@@ -50,7 +50,27 @@ loginctl enable-linger "$USER"
 
 Затем на **основном хосте моста** добавьте alias в `~/.ssh/config` (`HostName 127.0.0.1`, `Port 2222`, `HostKeyAlias workstation`) и закрепите его ключ в `~/.ssh/known_hosts`.
 
-## 2. Создание `~/.config/agy-tg/hosts.toml`
+## 2. Подключение хоста через `agy-tg host` (рекомендуется)
+
+Править `~/.config/agy-tg/hosts.toml` вручную и перезапускать сервис больше не нужно:
+
+```bash
+# Опционально: сгенерировать конфиг обратного туннеля и фрагмент ~/.ssh/config (linux | macos | wsl)
+uv run agy-tg host tunnel-config workstation --primary my-bridge-server --port 2222 --platform linux
+
+# Проверить SSH, автоопределить путь к agy, записать hosts.toml (0600) и перечитать без рестарта
+uv run agy-tg host add workstation --ssh workstation --label "Workstation" --reload
+
+# Список и проверка здоровья всех хостов
+uv run agy-tg host list --json
+uv run agy-tg host test --json
+```
+
+Перечитать `hosts.toml` на лету можно также из Telegram (`/host → ♻️ Перечитать`) или командой `systemctl --user reload agy-tg.service` (`SIGHUP`) — активные ходы на занятых хостах не прерываются.
+
+Авторизовать или обновить Google OAuth на любом удалённом хосте можно прямо из Telegram через `/access → 🔐 OAuth` (или по кнопке в автоматическом алерте при истечении токена).
+
+## 3. Ручная настройка `~/.config/agy-tg/hosts.toml`
 
 ```bash
 install -d -m 0700 ~/.config/agy-tg
@@ -78,13 +98,4 @@ io_timeout_sec = 15
 enabled = true
 ```
 
-## 3. Проверка и перезапуск
-
-Проверьте конфигурацию и все хосты неинтерактивно перед рестартом:
-
-```bash
-uv run agy-tg doctor --json
-systemctl --user restart agy-tg.service
-```
-
-В Telegram используйте `/host` (или кнопку `🖥 Хост` в **📁 Проекты**) для переключения хоста в чате/топике и вкладки хостов в **`📊 Квота`**.
+В Telegram используйте `/host` (или кнопку `🖥 Хост` в **📁 Проекты**) для переключения хоста, быстрого старта чата и независимых вкладок в **`📊 Квота`**. Особенности macOS и Windows/WSL2 см. в [macOS и Windows (WSL2)](/ru/how-to/desktop-macos-wsl).

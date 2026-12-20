@@ -10,6 +10,15 @@ from typing import Any
 from agy_tg.artifacts import ArtifactInfo
 from agy_tg.host_types import HostConfig, RemoteFileStat
 
+REMOTE_PATH_PREFIX = (
+    'PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"'
+)
+
+
+def with_remote_path(remote_cmd: str) -> str:
+    """Prefix a remote POSIX command with common user/Homebrew/mise bin directories."""
+    return f"{REMOTE_PATH_PREFIX} {remote_cmd}"
+
 
 def remote_bin_expr(agy_bin: str) -> str:
     """Return a safe POSIX shell expression for the remote agy binary path."""

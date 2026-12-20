@@ -83,7 +83,9 @@ description: Справочник всех переменных AGY_TG_*, заг
 | `uv run agy-tg` (или `run`) | Запуск Telegram-моста |
 | `uv run agy-tg init [--non-interactive]` | Интерактивный мастер создания `~/.config/agy-tg/env` (`0600`) и запуска `doctor` |
 | `uv run agy-tg doctor [--json] [--offline]` | Неинтерактивная диагностика env, Telegram API, песочницы и SSH-хостов |
-| `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Генерация или установка `~/.config/systemd/user/agy-tg.service` |
+| `uv run agy-tg setup-service [--platform auto\|systemd\|launchd] [--install]` | Генерация или установка пользовательской службы ОС (`systemd --user` на Linux/WSL, `launchd` LaunchAgent на macOS) |
+| `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Генерация или установка `~/.config/systemd/user/agy-tg.service` (с поддержкой `ExecReload` / `SIGHUP`) |
+| `uv run agy-tg host {list\|test\|add\|remove\|tunnel-config}` | Управление удалёнными SSH-хостами в `hosts.toml` (`0600`), проверка здоровья, hot-reload (`--reload`) и генерация туннелей |
 | `uv run agy-tg update --check [--json]` | Проверка свежего стабильного релиза на GitHub (с `ETag`) |
 | `uv run agy-tg update --apply [--tag vX.Y.Z] [--restart] [--json]` | Бэкап `state.db`, fast-forward Git checkout, `uv sync`, preflight `doctor --offline` (автооткат при сбое) и опциональный рестарт `systemd` |
 | `uv run agy-tg --version` | Вывод версии `agy-tg` (с fallback через `git describe --tags`) |

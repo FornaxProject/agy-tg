@@ -306,9 +306,14 @@ def render_user_limit_picker(
 
 
 def render_oauth_menu(
-    *, admin_ok: bool, guest_ok: bool, guest_enabled: bool, locale: str = "en"
+    *,
+    admin_ok: bool,
+    guest_ok: bool,
+    guest_enabled: bool,
+    remote_hosts: list[tuple[str, str, bool]] | None = None,
+    locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
-    """Build OAuth profile status and login/logout screen for Admin and Guest."""
+    """Build OAuth profile status and login/logout screen for Admin, Guest, and remote SSH hosts."""
     adm_st = t(
         "admin.oauth_status_ok" if admin_ok else "admin.oauth_status_need_login", locale=locale
     )
@@ -324,6 +329,10 @@ def render_oauth_menu(
         lines.append(f"👤 Guest (<code>guest_acp</code>): {gst_st}")
     else:
         lines.append(t("admin.oauth_guest_disabled", locale=locale))
+
+    for hid, label, ok in remote_hosts or ():
+        rst = t("admin.oauth_status_ok" if ok else "admin.oauth_status_need_login", locale=locale)
+        lines.append(f"🖥 {escape_html(label)} (<code>{escape_html(hid)}</code>): {rst}")
 
     kb = InlineKeyboardBuilder()
     kb.row(
@@ -351,17 +360,33 @@ def render_oauth_menu(
                 style="danger",
             ),
         )
+    for hid, label, _ok in remote_hosts or ():
+        kb.row(
+            styled_btn(
+                f"🔑 {label}",
+                CB_ADMIN.encode("hlogin", hid),
+                style="primary",
+            ),
+            styled_btn(
+                f"🚪 {label}",
+                CB_ADMIN.encode("hlogout", hid),
+                style="danger",
+            ),
+        )
     kb.row(styled_btn(t("menu.back", locale=locale), CB_ADMIN.encode("menu")))
     return "\n".join(lines), kb.build()
 
 
 def render_oauth_prompt(
-    profile: str, oauth_url: str, *, locale: str = "en"
+    profile: str, oauth_url: str, *, host_label: str = "", locale: str = "en"
 ) -> tuple[str, dict[str, Any]]:
     """Build Google OAuth link card prompting owner to paste the callback code/URL."""
-    title = "Admin" if profile == "admin" else "Guest"
+    if profile.startswith(("host:", "admin:")):
+        title = host_label or profile.split(":", 1)[1]
+    else:
+        title = "Admin" if profile == "admin" else "Guest"
     text = (
-        f"{t('admin.oauth_prompt_title', locale=locale, profile=title)}\n\n"
+        f"{t('admin.oauth_prompt_title', locale=locale, profile=escape_html(title))}\n\n"
         f"{t('admin.oauth_prompt_step1', locale=locale)}\n"
         f"{t('admin.oauth_prompt_step2', locale=locale)}\n\n"
         f"{t('admin.oauth_prompt_note', locale=locale)}"
@@ -376,18 +401,26 @@ def render_oauth_prompt(
     return text, kb.build()
 
 
-def render_auth_alert(profile: str, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
+def render_auth_alert(
+    profile: str, *, host_label: str = "", locale: str = "en"
+) -> tuple[str, dict[str, Any]]:
     """Build proactive alert sent to owner when an ACP profile hits an OAuth error."""
-    title = "Admin" if profile == "admin" else "Guest"
+    if profile.startswith(("admin:", "host:")):
+        hid = profile.split(":", 1)[1]
+        title = host_label or hid
+        cb = CB_ADMIN.encode("hlogin", hid)
+    else:
+        title = "Admin" if profile == "admin" else "Guest"
+        cb = CB_ADMIN.encode("login", profile)
     text = (
-        f"{t('admin.alert_reauth_title', locale=locale, profile=title)}\n\n"
+        f"{t('admin.alert_reauth_title', locale=locale, profile=escape_html(title))}\n\n"
         f"{t('admin.alert_reauth_body', locale=locale)}"
     )
     kb = InlineKeyboardBuilder()
     kb.row(
         styled_btn(
             t("admin.btn_refresh_auth", locale=locale),
-            CB_ADMIN.encode("login", profile),
+            cb,
             style="primary",
         )
     )

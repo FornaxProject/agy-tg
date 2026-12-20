@@ -21,7 +21,7 @@ from agy_tg.callbacks import dispatch_callback
 from agy_tg.commands import discover_project_groups, discover_projects
 from agy_tg.config import Settings
 from agy_tg.guest_runner import submit_guest_prompt
-from agy_tg.host_registry import HostBackend, HostRegistry, TransportFactory
+from agy_tg.host_registry import HostBackend, HostRegistry, ReloadReport, TransportFactory
 from agy_tg.host_types import LOCAL_HOST_ID
 from agy_tg.i18n import normalize_locale, t
 from agy_tg.media_group import MediaGroupBuffer
@@ -160,6 +160,15 @@ class BridgeController:
         """Return total count of currently running turns (all hosts/guests) and voice tasks."""
         live_turns = sum(1 for task in self._active_turns.values() if not task.done())
         return live_turns + len(self._active_voice)
+
+    async def reload_hosts(self) -> ReloadReport:
+        """Hot-reload `hosts.toml` without disrupting hosts with active turns."""
+        active_hosts = {
+            hid
+            for tkey, hid in self._active_turn_hosts.items()
+            if (task := self._active_turns.get(tkey)) is not None and not task.done()
+        }
+        return await self.hosts.reload_from_settings(self.cfg, active_turn_hosts=active_hosts)
 
     def available_update_tag(self) -> str | None:
         """Return cached newer GitHub release tag if one is known, else None."""

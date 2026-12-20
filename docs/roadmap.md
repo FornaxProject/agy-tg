@@ -56,3 +56,10 @@ description: Delivery milestones for FornaxProject/agy-tg from initial Telegram 
 - [x] Runtime version resolver (`git describe --tags` fallback) and bundled `importlib.resources` bot profiles & avatar
 - [x] Rate-limit-safe GitHub Release checker (`ETag`/`304`, backoff), proactive owner release notifications, and transactional self-update engine (active-turns guard, online SQLite backup, `[voice]` extra preservation, offline `doctor` preflight + auto-rollback, `systemctl --user restart --no-block`, post-boot verification)
 - [x] Owner-only Telegram Admin UI (`/access` → `🔄 Updates`, two-step confirmation) and CLI `agy-tg update --check/--apply` with EN/RU `i18n` parity (`v1.4.0`)
+
+## Phase 8 — Multi-Host Lifecycle & Cross-Platform Parity (`v1.5.0`, `ADR-0004`)
+
+- [x] Declarative host management CLI (`agy-tg host list/test/add/remove/tunnel-config`), atomic `0600` `hosts.toml` writer, `--pin-host-key`, remote `agy` PATH auto-detection, and `--reload`
+- [x] Zero-downtime `hosts.toml` hot-reload via Telegram (`/host → ♻️ Reload hosts`) and `SIGHUP` (`ExecReload`) with active-turn deferral and stale SSH reconnect on refresh
+- [x] Remote per-host Google OAuth over SSH inside `/access → OAuth` (status, login, logout) and proactive re-auth alert routing for `admin:<host_id>`
+- [x] Cross-platform service layer (`agy-tg setup-service` for Linux/WSL `systemd` + macOS `launchd` LaunchAgent, OS-aware `doctor`, `launchctl kickstart -k` self-update restart, and EN/RU macOS/WSL2 desktop guides)

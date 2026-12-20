@@ -93,7 +93,12 @@ async def notify_auth_error(ctrl: BridgeController, profile: str) -> None:
     """Alert owner with a one-click re-authentication button when OAuth fails."""
     if (oid := ctrl.auth.owner_id) is None:
         return
-    text, kb = render_auth_alert(profile, locale=ctrl.locale_for(oid))
+    host_label = ""
+    if profile.startswith(("admin:", "host:")):
+        hid = profile.split(":", 1)[1]
+        backend = ctrl.hosts.get(hid)
+        host_label = backend.display_label if backend is not None else hid
+    text, kb = render_auth_alert(profile, host_label=host_label, locale=ctrl.locale_for(oid))
     with contextlib.suppress(TelegramApiError):
         await send_topic_message(ctrl.tg, oid, text, reply_markup=kb)
 

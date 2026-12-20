@@ -424,6 +424,10 @@ toast_not_found = "Хост не найден"
 offline_projects_banner = "⚠️ <b>Хост <code>{host}</code> недоступен</b> (показан кэш)"
 btn_switch_host = "🖥 Хост: {host}"
 quota_host_header = "🖥 Хост: <b>{host}</b>"
+btn_reload = "♻️ Перечитать"
+toast_reloaded = "Хосты обновлены (+{added} / ~{updated} / -{removed})"
+toast_reload_err = "Ошибка чтения hosts.toml: {err}"
+toast_reload_deferred = "Обновлено; занятые хосты отложены: {hosts}"
 
 [update]
 btn_panel = "🔄 Обновления"

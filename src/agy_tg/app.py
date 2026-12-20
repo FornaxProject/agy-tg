@@ -345,6 +345,24 @@ async def run() -> None:
             hosts=[b.host_id for b in controller.hosts.all_hosts()],
             multi_host=controller.hosts.is_multi_host,
         )
+        if hasattr(signal, "SIGHUP"):
+
+            async def _on_sighup() -> None:
+                rep = await controller.reload_hosts()
+                log.info(
+                    "hosts_reloaded_sighup",
+                    ok=rep.ok,
+                    added=list(rep.added),
+                    updated=list(rep.updated),
+                    removed=list(rep.removed),
+                    deferred=list(rep.deferred),
+                    error=rep.error,
+                )
+
+            with contextlib.suppress(NotImplementedError):
+                loop.add_signal_handler(
+                    signal.SIGHUP, lambda: controller.spawn_bg_task(_on_sighup())
+                )
         await _notify_pending_update(cfg, tg, auth)
         watchdog = asyncio.create_task(_quota_watchdog(cfg, tg, auth, controller, stop_event))
         update_task = (
@@ -354,7 +372,7 @@ async def run() -> None:
         )
         health_task = (
             asyncio.create_task(_host_health_loop(cfg, controller, stop_event))
-            if controller.hosts.is_multi_host and cfg.host_health_interval_sec > 0
+            if cfg.host_health_interval_sec > 0
             else None
         )
         gc_task = (

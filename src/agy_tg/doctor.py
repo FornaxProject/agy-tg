@@ -20,6 +20,7 @@ from agy_tg.config import Settings
 from agy_tg.host_config import load_host_configs
 from agy_tg.host_types import HostConfig, HostHealth
 from agy_tg.local_transport import LocalTransport
+from agy_tg.service_mgr import LAUNCHD_LABEL, detect_platform
 from agy_tg.ssh_transport import SshTransport
 from agy_tg.tg_kit.client import TelegramClient
 
@@ -96,6 +97,24 @@ def _check_env_file(env_path: Path) -> CheckResult:
 
 
 def _check_linger() -> CheckResult:
+    plat = detect_platform()
+    if plat == "macos":
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+        if plist.is_file():
+            return CheckResult("launchd_agent", "ok", str(plist))
+        return CheckResult(
+            "launchd_agent",
+            "warn",
+            "LaunchAgent plist not installed",
+            hint="Run: uv run agy-tg setup-service --install",
+        )
+    if plat == "wsl" and not Path("/run/systemd/system").is_dir():
+        return CheckResult(
+            "systemd_linger",
+            "warn",
+            "WSL2 running without systemd",
+            hint="Enable [boot] systemd=true in /etc/wsl.conf or run agy-tg in foreground.",
+        )
     try:
         user = getpass.getuser()
     except OSError:
@@ -113,6 +132,13 @@ def _check_linger() -> CheckResult:
 def _check_guest_sandbox(cfg: Settings) -> CheckResult:
     if not cfg.guest_enabled:
         return CheckResult("guest_sandbox", "skip", "disabled (AGY_TG_GUEST_ENABLED=false)")
+    if detect_platform() == "macos":
+        return CheckResult(
+            "guest_sandbox",
+            "fail",
+            "Bubblewrap guest isolation requires Linux",
+            hint="Set AGY_TG_GUEST_ENABLED=false on macOS.",
+        )
     ctl = Path("/usr/local/libexec/agy-guest-ctl")
     missing = [
         name

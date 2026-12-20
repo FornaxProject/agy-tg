@@ -21,6 +21,7 @@ from agy_tg.ssh_argv import (
     parse_remote_file_stats,
     remote_bin_expr,
     run_ssh_command,
+    with_remote_path,
 )
 
 
@@ -34,6 +35,11 @@ class SshTransport:
         self._resolved_projects_root = config.projects_root
         self._resolved_brain_root = config.brain_root
         self._resolved_scratch_dir = config.scratch_dir
+        self._resolved_agy_bin = config.agy_bin
+
+    @property
+    def resolved_agy_bin(self) -> str:
+        return self._resolved_agy_bin
 
     @property
     def host_id(self) -> str:
@@ -60,9 +66,28 @@ class SshTransport:
         return build_ssh_base_argv(self._cfg)
 
     def acp_command(self) -> tuple[str, ...]:
-        bin_expr = remote_bin_expr(self._cfg.agy_bin)
-        remote_cmd = f"{bin_expr} acp --dangerously-skip-permissions --process-per-session"
+        bin_expr = remote_bin_expr(self._resolved_agy_bin)
+        remote_cmd = with_remote_path(
+            f"{bin_expr} acp --dangerously-skip-permissions --process-per-session"
+        )
         return (*self.ssh_base_argv(), remote_cmd)
+
+    def oauth_login_command(self) -> tuple[str, ...]:
+        """Build non-interactive SSH command launching `agy acp --login` on the remote host."""
+        bin_expr = remote_bin_expr(self._resolved_agy_bin)
+        return (*self.ssh_base_argv(), with_remote_path(f"{bin_expr} acp --login"))
+
+    async def oauth_status(self) -> bool:
+        """Return True when the remote host holds a non-empty Antigravity OAuth token."""
+        try:
+            resp = await self._rpc_fs({"op": "oauth_status", "brain_root": self._cfg.brain_root})
+            return bool(resp.get("authenticated", False))
+        except Exception:
+            return False
+
+    async def oauth_logout(self) -> None:
+        """Remove the Antigravity OAuth token on the remote host."""
+        await self._rpc_fs({"op": "oauth_logout", "brain_root": self._cfg.brain_root})
 
     async def _run_ssh(
         self,
@@ -84,7 +109,7 @@ class SshTransport:
         self, payload: dict[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
         req_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        remote_cmd = f"python3 -c {shlex.quote(REMOTE_FS_SCRIPT)}"
+        remote_cmd = with_remote_path(f"python3 -c {shlex.quote(REMOTE_FS_SCRIPT)}")
         rc, stdout, stderr = await self._run_ssh(remote_cmd, stdin_bytes=req_bytes, timeout=timeout)
         if rc != 0:
             err_msg = scrub_sensitive_text(stderr.decode("utf-8", errors="replace").strip())[:220]
@@ -221,6 +246,7 @@ class SshTransport:
             ("projects_root", "_resolved_projects_root"),
             ("brain_root", "_resolved_brain_root"),
             ("scratch_dir", "_resolved_scratch_dir"),
+            ("agy_bin", "_resolved_agy_bin"),
         ):
             if isinstance(resp.get(key), str) and resp[key]:
                 setattr(self, attr, resp[key])
@@ -233,17 +259,21 @@ class SshTransport:
         )
 
     async def fetch_quota(self) -> list[QuotaRow]:
-        bin_expr = remote_bin_expr(self._cfg.agy_bin)
-        rc, stdout, stderr = await self._run_ssh(f"{bin_expr} usage --json", timeout=25.0)
+        bin_expr = remote_bin_expr(self._resolved_agy_bin)
+        rc, stdout, stderr = await self._run_ssh(
+            with_remote_path(f"{bin_expr} usage --json"), timeout=25.0
+        )
         if rc != 0:
             err = scrub_sensitive_text(stderr.decode("utf-8", errors="replace").strip())[:200]
             raise RuntimeError(f"Remote quota on '{self.host_id}' failed ({rc}): {err}")
         return parse_usage_json(stdout.decode("utf-8", errors="replace"))
 
     async def list_cli_models(self) -> list[ModelChoice]:
-        bin_expr = remote_bin_expr(self._cfg.agy_bin)
+        bin_expr = remote_bin_expr(self._resolved_agy_bin)
         try:
-            rc, stdout, _ = await self._run_ssh(f"{bin_expr} models", timeout=15.0)
+            rc, stdout, _ = await self._run_ssh(
+                with_remote_path(f"{bin_expr} models"), timeout=15.0
+            )
         except Exception:
             return []
         return parse_cli_models(stdout.decode("utf-8", errors="replace")) if rc == 0 else []

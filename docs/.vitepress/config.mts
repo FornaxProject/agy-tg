@@ -6,6 +6,7 @@ const enSidebar = [
     collapsed: false,
     items: [
       { text: 'Quick Start & Systemd', link: '/how-to/quick-start' },
+      { text: 'macOS & Windows (WSL2)', link: '/how-to/desktop-macos-wsl' },
       { text: 'Agent-First Install', link: '/how-to/agent-install' },
       { text: 'Multi-Host Backends (SSH)', link: '/how-to/multi-host' },
       { text: 'Multi-User Bubblewrap Isolation', link: '/how-to/multi-user-isolation' },
@@ -19,6 +20,8 @@ const enSidebar = [
       { text: 'Architecture & Security Model', link: '/explanation/architecture' },
       { text: 'ADR-0001: Multi-User Isolation', link: '/adr/0001-multi-user-isolation' },
       { text: 'ADR-0002: Multi-Host Backends', link: '/adr/0002-multi-host-backends' },
+      { text: 'ADR-0003: Self-Update & Resources', link: '/adr/0003-self-update' },
+      { text: 'ADR-0004: Multi-Host Lifecycle & Cross-Platform', link: '/adr/0004-multi-host-lifecycle-and-cross-platform' },
     ],
   },
   {
@@ -42,6 +45,7 @@ const ruSidebar = [
     collapsed: false,
     items: [
       { text: 'Быстрый старт и systemd', link: '/ru/how-to/quick-start' },
+      { text: 'macOS и Windows (WSL2)', link: '/ru/how-to/desktop-macos-wsl' },
       { text: 'Установка AI-агентом', link: '/ru/how-to/agent-install' },
       { text: 'Мультихост-бэкенды (SSH)', link: '/ru/how-to/multi-host' },
       { text: 'Изоляция гостей (Bubblewrap)', link: '/ru/how-to/multi-user-isolation' },
@@ -55,6 +59,8 @@ const ruSidebar = [
       { text: 'Архитектура и модель угроз', link: '/ru/explanation/architecture' },
       { text: 'ADR-0001: Изоляция гостей (EN)', link: '/adr/0001-multi-user-isolation' },
       { text: 'ADR-0002: Мультихост-бэкенды (EN)', link: '/adr/0002-multi-host-backends' },
+      { text: 'ADR-0003: Самообновление (EN)', link: '/adr/0003-self-update' },
+      { text: 'ADR-0004: Жизненный цикл хостов и macOS/WSL (EN)', link: '/adr/0004-multi-host-lifecycle-and-cross-platform' },
     ],
   },
   {

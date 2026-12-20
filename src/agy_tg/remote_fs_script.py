@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 REMOTE_FS_SCRIPT = r"""
-import base64, json, os, re, stat, subprocess, sys
+import base64, json, os, re, shutil, stat, subprocess, sys
 from pathlib import Path
 
 BLOCKED_NAMES = {
@@ -79,7 +79,9 @@ def read_nofollow(path, max_bytes):
 def handle(req):
     op = req.get("op")
     if op == "health":
-        agy = str(exp(req.get("agy_bin") or "~/.local/bin/agy"))
+        raw_agy = str(req.get("agy_bin") or "~/.local/bin/agy")
+        cand = exp(raw_agy)
+        agy = str(cand) if cand.is_file() else (shutil.which("agy") or str(cand))
         ver = ""
         try:
             cp = subprocess.run([agy, "--version"], capture_output=True, text=True, timeout=5)
@@ -95,6 +97,17 @@ def handle(req):
             "agy_bin": agy,
             "agy_version": ver,
         }
+    if op == "oauth_status":
+        broot = exp(req.get("brain_root") or "~/.gemini/antigravity-cli/brain")
+        tok = broot.parent / "antigravity-oauth-token"
+        authed = tok.is_file() and not tok.is_symlink() and tok.stat().st_size > 0
+        return {"ok": True, "authenticated": authed}
+    if op == "oauth_logout":
+        broot = exp(req.get("brain_root") or "~/.gemini/antigravity-cli/brain")
+        tok = broot.parent / "antigravity-oauth-token"
+        if tok.is_file() and not tok.is_symlink():
+            tok.unlink(missing_ok=True)
+        return {"ok": True}
     if op == "list_projects":
         root = exp(req.get("projects_root") or "~/projects")
         items = []

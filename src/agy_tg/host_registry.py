@@ -15,9 +15,55 @@ from agy_tg.host_types import LOCAL_HOST_ID, HostConfig, HostHealth, HostTranspo
 from agy_tg.local_transport import LocalTransport
 from agy_tg.worker_pool import WorkerPool
 
-__all__ = ["HostBackend", "HostRegistry", "TransportFactory", "load_host_configs"]
+__all__ = [
+    "HostBackend",
+    "HostRegistry",
+    "ReloadReport",
+    "TransportFactory",
+    "load_host_configs",
+]
 
 TransportFactory = Callable[[HostConfig], HostTransport]
+
+
+@dataclass(frozen=True, slots=True)
+class ReloadReport:
+    """Summary of a live `hosts.toml` hot-reload without restarting the bridge."""
+
+    added: tuple[str, ...] = ()
+    updated: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+    deferred: tuple[str, ...] = ()
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
+
+
+def _build_remote_backend(
+    cfg: HostConfig, ssh_transport_factory: TransportFactory | None
+) -> HostBackend:
+    if ssh_transport_factory is None:
+        from agy_tg.ssh_transport import SshTransport
+
+        transport: HostTransport = SshTransport(cfg)
+    else:
+        transport = ssh_transport_factory(cfg)
+    remote_acp = AcpClient(
+        cfg.agy_bin,
+        command=transport.acp_command(),
+        check_binary_stale=False,
+        start_timeout=max(15.0, float(cfg.connect_timeout_sec + 25)),
+    )
+    remote_pool = WorkerPool(remote_acp, max_live_workers=cfg.max_live_workers)
+    return HostBackend(
+        config=cfg,
+        transport=transport,
+        acp=remote_acp,
+        pool=remote_pool,
+        health=HostHealth(online=True),
+    )
 
 
 @dataclass(slots=True)
@@ -63,12 +109,18 @@ class HostBackend:
 class HostRegistry:
     """Registry owning local + configured remote HostBackend instances."""
 
-    def __init__(self, backends: list[HostBackend]) -> None:
+    def __init__(
+        self,
+        backends: list[HostBackend],
+        *,
+        ssh_transport_factory: TransportFactory | None = None,
+    ) -> None:
         if not backends:
             raise ValueError("HostRegistry requires at least one backend")
         self._backends: dict[str, HostBackend] = {b.host_id: b for b in backends}
         if LOCAL_HOST_ID not in self._backends:
             raise ValueError("HostRegistry must include the 'local' backend")
+        self._ssh_transport_factory = ssh_transport_factory
 
     @classmethod
     def from_settings(
@@ -95,29 +147,65 @@ class HostRegistry:
                     )
                 )
                 continue
-            if ssh_transport_factory is None:
-                from agy_tg.ssh_transport import SshTransport
+            backends.append(_build_remote_backend(cfg, ssh_transport_factory))
+        return cls(backends, ssh_transport_factory=ssh_transport_factory)
 
-                transport = SshTransport(cfg)
+    async def reload_from_settings(
+        self,
+        settings: Settings,
+        *,
+        active_turn_hosts: set[str] | frozenset[str] = frozenset(),
+    ) -> ReloadReport:
+        """Hot-reload `hosts.toml` fail-closed without interrupting hosts with active turns."""
+        try:
+            configs = load_host_configs(settings)
+        except Exception as exc:
+            return ReloadReport(error=scrub_sensitive_text(str(exc))[:180])
+
+        desired = {c.host_id: c for c in configs}
+        added: list[str] = []
+        updated: list[str] = []
+        removed: list[str] = []
+        deferred: list[str] = []
+
+        if (local_cfg := desired.get(LOCAL_HOST_ID)) is not None:
+            self._backends[LOCAL_HOST_ID].config = local_cfg
+            self._backends[LOCAL_HOST_ID].pool.set_max_live_workers(local_cfg.max_live_workers)
+
+        for hid, cfg in desired.items():
+            if hid == LOCAL_HOST_ID:
+                continue
+            existing = self._backends.get(hid)
+            if existing is None:
+                self._backends[hid] = _build_remote_backend(cfg, self._ssh_transport_factory)
+                added.append(hid)
+            elif existing.config != cfg:
+                if hid in active_turn_hosts:
+                    deferred.append(hid)
+                else:
+                    await existing.acp.stop()
+                    self._backends[hid] = _build_remote_backend(cfg, self._ssh_transport_factory)
+                    updated.append(hid)
+
+        for hid in list(self._backends):
+            if hid == LOCAL_HOST_ID or hid in desired:
+                continue
+            if hid in active_turn_hosts:
+                deferred.append(hid)
             else:
-                transport = ssh_transport_factory(cfg)
-            remote_acp = AcpClient(
-                cfg.agy_bin,
-                command=transport.acp_command(),
-                check_binary_stale=False,
-                start_timeout=max(15.0, float(cfg.connect_timeout_sec + 25)),
-            )
-            remote_pool = WorkerPool(remote_acp, max_live_workers=cfg.max_live_workers)
-            backends.append(
-                HostBackend(
-                    config=cfg,
-                    transport=transport,
-                    acp=remote_acp,
-                    pool=remote_pool,
-                    health=HostHealth(online=True),
-                )
-            )
-        return cls(backends)
+                old = self._backends.pop(hid)
+                await old.acp.stop()
+                removed.append(hid)
+
+        to_probe = [*added, *updated]
+        if to_probe:
+            await asyncio.gather(*(self.refresh_health(h) for h in to_probe))
+        return ReloadReport(
+            added=tuple(added),
+            updated=tuple(updated),
+            removed=tuple(removed),
+            deferred=tuple(deferred),
+        )
 
     @property
     def local(self) -> HostBackend:

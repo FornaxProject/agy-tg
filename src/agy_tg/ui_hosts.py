@@ -76,8 +76,12 @@ def render_hosts_screen(
             )
         )
     kb.row(
-        styled_btn(t("menu.refresh", locale=locale), CB_HOST.encode("ref", return_to)),
+        styled_btn(t("menu.just_chat", locale=locale), CB_NAV.encode("chat")),
         styled_btn(t("menu.pick_project", locale=locale), CB_NAV.encode("proj", "all", 0)),
+    )
+    kb.row(
+        styled_btn(t("menu.refresh", locale=locale), CB_HOST.encode("ref", return_to)),
+        styled_btn(t("hosts.btn_reload", locale=locale), CB_HOST.encode("reload", return_to)),
     )
     kb.row(*back_row(locale=locale))
     return "\n".join(lines), kb.build()

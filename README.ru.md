@@ -54,16 +54,18 @@ uv sync                 # базовый режим (~130 MB RAM в просто
 uv run agy-tg init      # мастер настройки: создаст ~/.config/agy-tg/env (0600) и проверит doctor
 ```
 
-### 2. Проверка, `systemd --user` и привязка владельца (без ручных ID)
+### 2. Проверка, установка сервиса и привязка владельца (без ручных ID)
 
 ```bash
-uv run agy-tg doctor               # проверка env, agy CLI, Telegram API и SSH-хостов
-uv run agy-tg setup-systemd --install
-systemctl --user daemon-reload
-systemctl --user enable --now agy-tg.service
+uv run agy-tg doctor                 # проверка env, agy CLI, Telegram API и SSH-хостов
+uv run agy-tg setup-service --install # systemd --user (Linux/WSL) или launchd (macOS)
+# На Linux/WSL:
+systemctl --user daemon-reload && systemctl --user enable --now agy-tg.service
 loginctl enable-linger "$USER"
 journalctl --user -u agy-tg.service -n 40 --no-pager
 ```
+
+Ставите на macOS или Windows (WSL2)? См. [docs/ru/how-to/desktop-macos-wsl.md](docs/ru/how-to/desktop-macos-wsl.md). Подключаете удалённые SSH-хосты? Выполните `uv run agy-tg host add <id> --ssh <alias> --reload` (см. [docs/ru/how-to/multi-host.md](docs/ru/how-to/multi-host.md)).
 
 Если `AGY_TG_OWNER_ID` не задан при первом запуске, бот выведет одноразовую ссылку (TTL 10 минут):
 

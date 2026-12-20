@@ -424,6 +424,10 @@ toast_not_found = "Host not found"
 offline_projects_banner = "⚠️ <b>Host <code>{host}</code> is offline</b> (cached list)"
 btn_switch_host = "🖥 Host: {host}"
 quota_host_header = "🖥 Host: <b>{host}</b>"
+btn_reload = "♻️ Reload hosts"
+toast_reloaded = "Hosts reloaded (+{added} / ~{updated} / -{removed})"
+toast_reload_err = "Reload failed: {err}"
+toast_reload_deferred = "Reloaded; busy hosts deferred: {hosts}"
 
 [update]
 btn_panel = "🔄 Updates"

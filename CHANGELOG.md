@@ -2,6 +2,19 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.5.0] - 2026-12-20
+
+### Added
+- **Declarative Host Management CLI (`ADR-0004`):** added `agy-tg host {list,test,add,remove,tunnel-config}` (`host_cli.py`, `host_toml.py`) with SSH probing, remote `agy` binary auto-detection, optional `--pin-host-key` (`ssh-keyscan`), atomic `0600` `~/.config/agy-tg/hosts.toml` editing, `--reload` live activation, and reverse SSH tunnel generators for Linux (`systemd`), macOS (`launchd`), and Windows/WSL2 (including Windows Task Scheduler keep-alive).
+- **Zero-Downtime `hosts.toml` Hot-Reload:** added `HostRegistry.reload_from_settings()` triggered from Telegram (`/host → ♻️ Reload hosts`) or `SIGHUP` (`systemctl --user reload agy-tg.service`), failing closed on invalid TOML and deferring hosts with active turns so in-flight work is never interrupted.
+- **In-Bot Remote Google OAuth over SSH:** added `oauth_status` / `oauth_logout` in `remote_fs_script.py`, `SshTransport.oauth_login_command()`, and per-host login/logout controls inside `/access → OAuth`.
+- **Cross-Platform Service Layer (`service_mgr.py`):** added `agy-tg setup-service` (auto-selecting `systemd --user` with `ExecReload` on Linux/WSL or `launchd` LaunchAgent on macOS), macOS `launchctl kickstart -k` restart support in `updater_apply.py`, OS-aware `agy-tg doctor` checks, and bilingual EN/RU guides for [macOS & Windows (WSL2)](docs/how-to/desktop-macos-wsl.md).
+
+### Fixed
+- **Proactive Remote OAuth Alerts:** fixed `render_auth_alert` and `notify_auth_error` for `admin:<host_id>` profiles so remote auth failures show the host's display name and link directly to remote SSH OAuth login instead of falling back to `Guest`.
+- **Non-Interactive SSH PATH on macOS/Homebrew:** prefixed remote SSH commands (`acp`, `python3`, `usage`, `models`, `acp --login`) with common user/Homebrew/mise `PATH` directories so macOS Homebrew installs work out of the box.
+- **`/host` Screen Flow & Reconnect:** added a one-tap `💬 Just chat` button next to `📁 Projects` on `/host` and reset stale SSH `AcpClient` processes when refreshing previously offline hosts.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added

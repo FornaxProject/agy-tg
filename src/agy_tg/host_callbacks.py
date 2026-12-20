@@ -62,11 +62,35 @@ async def handle_host_callback(
 
     if action == "ref":
         ret = parts[1] if len(parts) > 1 and parts[1] in ("menu", "proj") else "menu"
+        for backend in ctrl.hosts.remote_hosts():
+            if not backend.health.online and ctrl.active_turn_count(backend.host_id) == 0:
+                await backend.acp.stop()
+                backend.pool.loaded_sessions.clear()
         await ctrl.hosts.refresh_health(LOCAL_HOST_ID)
         await ctrl.hosts.check_remote_health()
         text, kb = build_hosts_screen(ctrl, chat_id, thread_id, return_to=ret, user_id=actor_uid)
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id, text=t("hosts.toast_refreshed", locale=loc))
+        return
+
+    if action == "reload":
+        ret = parts[1] if len(parts) > 1 and parts[1] in ("menu", "proj") else "menu"
+        report = await ctrl.reload_hosts()
+        text, kb = build_hosts_screen(ctrl, chat_id, thread_id, return_to=ret, user_id=actor_uid)
+        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        if not report.ok:
+            toast = t("hosts.toast_reload_err", locale=loc, err=report.error[:80])
+        elif report.deferred:
+            toast = t("hosts.toast_reload_deferred", locale=loc, hosts=", ".join(report.deferred))
+        else:
+            toast = t(
+                "hosts.toast_reloaded",
+                locale=loc,
+                added=len(report.added),
+                updated=len(report.updated),
+                removed=len(report.removed),
+            )
+        await ctrl.tg.answer_callback_query(cb_id, text=toast, show_alert=not report.ok)
         return
 
     if action == "set" and len(parts) > 1:

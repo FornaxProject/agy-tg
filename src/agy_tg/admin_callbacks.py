@@ -17,6 +17,7 @@ from agy_tg.admin_ui import (
 )
 from agy_tg.blank_callbacks import show_screen
 from agy_tg.i18n import t
+from agy_tg.oauth_handlers import remote_oauth_statuses, start_remote_oauth_login
 from agy_tg.quota import QuotaRow
 from agy_tg.quota_limits import format_user_quota_summary
 from agy_tg.render import send_topic_message
@@ -122,8 +123,13 @@ async def handle_admin_callback(
     if action == "auth":
         admin_ok = await ctrl.oauth.profile_status("admin")
         guest_ok = await ctrl.oauth.profile_status("guest")
+        remotes = await remote_oauth_statuses(ctrl)
         text, kb = render_oauth_menu(
-            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled, locale=loc
+            admin_ok=admin_ok,
+            guest_ok=guest_ok,
+            guest_enabled=ctrl.cfg.guest_enabled,
+            remote_hosts=remotes,
+            locale=loc,
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id)
@@ -133,8 +139,13 @@ async def handle_admin_callback(
         cancelled = await ctrl.oauth.cancel(chat_id, thread_id)
         admin_ok = await ctrl.oauth.profile_status("admin")
         guest_ok = await ctrl.oauth.profile_status("guest")
+        remotes = await remote_oauth_statuses(ctrl)
         text, kb = render_oauth_menu(
-            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled, locale=loc
+            admin_ok=admin_ok,
+            guest_ok=guest_ok,
+            guest_enabled=ctrl.cfg.guest_enabled,
+            remote_hosts=remotes,
+            locale=loc,
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(
@@ -154,13 +165,52 @@ async def handle_admin_callback(
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         return
 
+    if action == "hlogin" and len(parts) > 1:
+        hid = parts[1]
+        if ctrl.hosts.get(hid) is None:
+            await ctrl.tg.answer_callback_query(cb_id, text=t("hosts.toast_not_found", locale=loc))
+            return
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_oauth_starting", locale=loc))
+        url, hlabel = await start_remote_oauth_login(ctrl, chat_id, thread_id, hid, locale=loc)
+        text, kb = render_oauth_prompt(f"host:{hid}", url, host_label=hlabel, locale=loc)
+        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        return
+
+    if action == "hlogout" and len(parts) > 1:
+        hid = parts[1]
+        backend = ctrl.hosts.get(hid)
+        if backend is None:
+            await ctrl.tg.answer_callback_query(cb_id, text=t("hosts.toast_not_found", locale=loc))
+            return
+        await ctrl.logout_oauth_profile(f"host:{hid}")
+        admin_ok = await ctrl.oauth.profile_status("admin")
+        guest_ok = await ctrl.oauth.profile_status("guest")
+        remotes = await remote_oauth_statuses(ctrl)
+        text, kb = render_oauth_menu(
+            admin_ok=admin_ok,
+            guest_ok=guest_ok,
+            guest_enabled=ctrl.cfg.guest_enabled,
+            remote_hosts=remotes,
+            locale=loc,
+        )
+        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("admin.toast_logout_done", locale=loc, profile=backend.display_label)
+        )
+        return
+
     if action == "logout" and len(parts) > 1 and parts[1] in ("admin", "guest"):
         profile = parts[1]
         await ctrl.logout_oauth_profile(profile)
         admin_ok = await ctrl.oauth.profile_status("admin")
         guest_ok = await ctrl.oauth.profile_status("guest")
+        remotes = await remote_oauth_statuses(ctrl)
         text, kb = render_oauth_menu(
-            admin_ok=admin_ok, guest_ok=guest_ok, guest_enabled=ctrl.cfg.guest_enabled, locale=loc
+            admin_ok=admin_ok,
+            guest_ok=guest_ok,
+            guest_enabled=ctrl.cfg.guest_enabled,
+            remote_hosts=remotes,
+            locale=loc,
         )
         await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(

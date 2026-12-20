@@ -54,16 +54,18 @@ uv sync                 # core install (~130 MB idle)
 uv run agy-tg init      # guided setup: writes ~/.config/agy-tg/env (0600) & runs doctor
 ```
 
-### 2. Preflight Check, `systemd --user` & Zero-Config Owner Claim
+### 2. Preflight Check, Service Setup & Zero-Config Owner Claim
 
 ```bash
-uv run agy-tg doctor               # verify env, agy CLI, Telegram API, and SSH hosts
-uv run agy-tg setup-systemd --install
-systemctl --user daemon-reload
-systemctl --user enable --now agy-tg.service
+uv run agy-tg doctor                 # verify env, agy CLI, Telegram API, and SSH hosts
+uv run agy-tg setup-service --install # systemd --user (Linux/WSL) or launchd LaunchAgent (macOS)
+# On Linux/WSL:
+systemctl --user daemon-reload && systemctl --user enable --now agy-tg.service
 loginctl enable-linger "$USER"
 journalctl --user -u agy-tg.service -n 40 --no-pager
 ```
+
+Running on macOS or Windows (WSL2)? See [docs/how-to/desktop-macos-wsl.md](docs/how-to/desktop-macos-wsl.md). Adding remote SSH hosts? Run `uv run agy-tg host add <id> --ssh <alias> --reload` (see [docs/how-to/multi-host.md](docs/how-to/multi-host.md)).
 
 When `AGY_TG_OWNER_ID` is unset on first start, `agy-tg` prints a 10-minute one-time claim link:
 

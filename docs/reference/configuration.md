@@ -83,7 +83,9 @@ Owner-only background GitHub Release checker (ETag + rate-limit backoff) and tra
 | `uv run agy-tg` (or `run`) | Start the Telegram bridge polling loop |
 | `uv run agy-tg init [--non-interactive]` | Guided first-run wizard creating `~/.config/agy-tg/env` (`0600`) and running `doctor` |
 | `uv run agy-tg doctor [--json] [--offline]` | Run non-interactive preflight checks for env, Telegram API, guest sandbox, and SSH hosts |
-| `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Render or install `~/.config/systemd/user/agy-tg.service` |
+| `uv run agy-tg setup-service [--platform auto\|systemd\|launchd] [--install]` | Render or install the OS user service (`systemd --user` on Linux/WSL, `launchd` LaunchAgent on macOS) |
+| `uv run agy-tg setup-systemd [--dir PATH] [--install]` | Render or install `~/.config/systemd/user/agy-tg.service` (with `ExecReload` `SIGHUP` support) |
+| `uv run agy-tg host {list\|test\|add\|remove\|tunnel-config}` | Manage remote SSH hosts in `hosts.toml` (`0600`), probe health, hot-reload (`--reload`), and generate reverse tunnel configs |
 | `uv run agy-tg update --check [--json]` | Check GitHub Releases for a newer stable tag (ETag-cached) |
 | `uv run agy-tg update --apply [--tag vX.Y.Z] [--restart] [--json]` | Back up `state.db`, fast-forward Git checkout, `uv sync`, verify `doctor --offline` (auto-rollback on error), and optionally restart `systemd` |
 | `uv run agy-tg --version` | Print installed `agy-tg` version (with `git describe --tags` fallback) |

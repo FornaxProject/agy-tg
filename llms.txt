@@ -8,13 +8,15 @@
 - Install with local voice STT: `uv sync --extra voice`
 - Guided first-run setup: `uv run agy-tg init` (or `--non-interactive --token ...`)
 - Non-interactive preflight check: `uv run agy-tg doctor --json`
-- Install user systemd service: `uv run agy-tg setup-systemd --install`
+- Install user service (systemd on Linux/WSL, launchd on macOS): `uv run agy-tg setup-service --install`
+- Manage remote SSH hosts (probe, 0600 `hosts.toml`, live reload, tunnels): `uv run agy-tg host add <id> --ssh <alias> --reload` · `uv run agy-tg host tunnel-config <id> --primary <alias> --platform linux|macos|wsl`
 - Check / apply verified self-update: `uv run agy-tg update --check --json` · `uv run agy-tg update --apply --restart --json`
 - Local quality gates: `task check` (`ruff`, `mypy --strict`, config smoke, `pytest`), `task ci` (`gitleaks` + `uv lock --check` + `task check`)
 
 ## Documentation
 
 - [Quick Start & systemd](docs/how-to/quick-start.md): End-to-end manual installation and first-run one-time owner claim.
+- [macOS & Windows (WSL2) Desktops](docs/how-to/desktop-macos-wsl.md): Native macOS `launchd` LaunchAgent, WSL2 `systemd` + Windows keep-alive, and attaching laptops as remote SSH hosts.
 - [Agent-First Install Runbook](docs/how-to/agent-install.md): Step-by-step non-interactive deployment guide designed for AI coding agents using `doctor --json` and `setup-systemd`.
 - [Multi-Host SSH Backends](docs/how-to/multi-host.md): Routing Telegram topics to remote Linux/WSL2 hosts over pinned SSH (`config/hosts.toml.example`).
 - [Multi-User Bubblewrap Isolation](docs/how-to/multi-user-isolation.md): Provisioning `agy-guest`, POSIX ACLs, wildcard-free `sudoers`, per-UID mount namespaces, and quota shares.

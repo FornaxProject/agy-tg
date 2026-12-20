@@ -50,7 +50,27 @@ loginctl enable-linger "$USER"
 
 Then on the **primary bridge host**, add a loopback alias in `~/.ssh/config` (`HostName 127.0.0.1`, `Port 2222`, `HostKeyAlias workstation`) and pin its host key in `~/.ssh/known_hosts`.
 
-## 2. Create `~/.config/agy-tg/hosts.toml`
+## 2. Register the Host with `agy-tg host` (Recommended)
+
+You no longer need to edit `~/.config/agy-tg/hosts.toml` by hand or restart the bot:
+
+```bash
+# Optional: generate reverse tunnel service + ~/.ssh/config snippet for Linux, macOS, or WSL2
+uv run agy-tg host tunnel-config workstation --primary my-bridge-server --port 2222 --platform linux
+
+# Probe SSH, auto-detect remote agy_bin, write ~/.config/agy-tg/hosts.toml (0600), and hot-reload
+uv run agy-tg host add workstation --ssh workstation --label "Workstation" --reload
+
+# Inspect or verify configured hosts at any time
+uv run agy-tg host list --json
+uv run agy-tg host test --json
+```
+
+You can also hot-reload `hosts.toml` directly in Telegram via `/host → ♻️ Reload hosts` or via `systemctl --user reload agy-tg.service` (`SIGHUP`) — active turns on busy hosts are never interrupted.
+
+To authorize or refresh Google OAuth on any remote host without SSHing in manually, open `/access → 🔐 OAuth` in Telegram (or tap the proactive re-auth alert if a remote token expires).
+
+## 3. Manual `~/.config/agy-tg/hosts.toml` Reference
 
 ```bash
 install -d -m 0700 ~/.config/agy-tg
@@ -78,13 +98,4 @@ io_timeout_sec = 15
 enabled = true
 ```
 
-## 3. Verify & Restart
-
-Run the non-interactive preflight check before restarting the bridge:
-
-```bash
-uv run agy-tg doctor --json
-systemctl --user restart agy-tg.service
-```
-
-In Telegram, use `/host` (or the `🖥 Host` button in **📁 Projects**) to switch the execution host per chat/topic and inspect independent per-host quota tabs in **`📊 Quota`**.
+In Telegram, use `/host` (or the `🖥 Host` button in **📁 Projects**) to switch the execution host per chat/topic, start a new chat immediately, and inspect independent per-host quota tabs in **`📊 Quota`**. For macOS and Windows/WSL2 specifics, see [macOS & Windows (WSL2) Desktops](/how-to/desktop-macos-wsl).

@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import getpass
 import json
-import shutil
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -17,7 +16,14 @@ from pydantic import ValidationError
 from agy_tg import __version__
 from agy_tg.config import Settings
 from agy_tg.doctor import format_doctor_json, format_doctor_text, run_doctor
+from agy_tg.host_cli import run_host_cli
 from agy_tg.init_wizard import emit_init_result, run_init_wizard
+from agy_tg.service_mgr import (
+    LAUNCHD_LABEL,
+    detect_platform,
+    render_launchd_plist,
+    render_systemd_unit,
+)
 from agy_tg.updater_apply import (
     apply_git_update,
     build_pending_marker,
@@ -27,47 +33,7 @@ from agy_tg.updater_apply import (
 from agy_tg.updater_check import ReleaseChecker
 from agy_tg.version import detect_install_kind, normalize_tag
 
-_SYSTEMD_UNIT_TEMPLATE = """[Unit]
-Description=Antigravity Telegram Bridge (agy acp)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory={work_dir}
-EnvironmentFile=%h/.config/agy-tg/env
-Environment=PATH={env_path}
-ExecStartPre=-/usr/bin/sudo -n /usr/local/libexec/agy-guest-ctl sync-bin
-ExecStart={uv_exec} run --directory {work_dir} agy-tg
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-"""
-
-
-def render_systemd_unit(work_dir: Path, *, uv_bin: str | None = None) -> str:
-    """Render a portable `systemd --user` unit pointing to `work_dir` and resolved `uv`."""
-    resolved = str(work_dir.expanduser().resolve())
-    found_uv = uv_bin if uv_bin is not None else shutil.which("uv")
-    uv_exec = found_uv if found_uv else "/usr/bin/env uv"
-    path_parts = [
-        "%h/.local/bin",
-        "%h/.local/share/mise/shims",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-    ]
-    if found_uv and Path(found_uv).is_absolute():
-        uv_dir = str(Path(found_uv).parent)
-        if uv_dir not in path_parts:
-            path_parts.insert(0, uv_dir)
-    return _SYSTEMD_UNIT_TEMPLATE.format(
-        work_dir=resolved,
-        env_path=":".join(path_parts),
-        uv_exec=uv_exec,
-    )
+__all__ = ["build_parser", "render_launchd_plist", "render_systemd_unit", "run_cli"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -114,6 +80,54 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override target unit file path when --install is set.",
     )
+
+    p_svc = sub.add_parser(
+        "setup-service",
+        help="Render or install user service (systemd on Linux/WSL, launchd on macOS).",
+    )
+    p_svc.add_argument("--dir", dest="work_dir", type=Path, default=None)
+    p_svc.add_argument("--install", action="store_true")
+    p_svc.add_argument("--platform", choices=("auto", "systemd", "launchd"), default="auto")
+    p_svc.add_argument("--unit-path", type=Path, default=None)
+
+    p_host = sub.add_parser(
+        "host",
+        help="Manage multi-host execution backends (list, test, add, remove, tunnel-config).",
+    )
+    p_host.add_argument("--hosts-file", type=Path, default=None)
+    hsub = p_host.add_subparsers(dest="host_cmd", required=True)
+
+    ph_list = hsub.add_parser("list", help="List configured execution hosts.")
+    ph_list.add_argument("--json", action="store_true", dest="as_json")
+
+    ph_test = hsub.add_parser("test", help="Probe health of one or all configured hosts.")
+    ph_test.add_argument("host_id", nargs="?", default=None)
+    ph_test.add_argument("--json", action="store_true", dest="as_json")
+
+    ph_add = hsub.add_parser("add", help="Probe and add/update a remote SSH host in hosts.toml.")
+    ph_add.add_argument("host_id", help="Short lowercase identifier (e.g. workstation, macbook).")
+    ph_add.add_argument("--ssh", required=True, help="SSH alias or user@host.")
+    ph_add.add_argument("--label", default="", help="Human-readable display name.")
+    ph_add.add_argument("--projects-root", default="~/projects")
+    ph_add.add_argument("--agy-bin", default="~/.local/bin/agy")
+    ph_add.add_argument("--identity-file", default=None)
+    ph_add.add_argument("--known-hosts", default=None)
+    ph_add.add_argument("--max-workers", type=int, default=2)
+    ph_add.add_argument("--pin-host-key", action="store_true")
+    ph_add.add_argument("--no-probe", action="store_true")
+    ph_add.add_argument("--reload", action="store_true", help="Reload running agy-tg service.")
+    ph_add.add_argument("--json", action="store_true", dest="as_json")
+
+    ph_rm = hsub.add_parser("remove", help="Remove a remote host from hosts.toml.")
+    ph_rm.add_argument("host_id")
+    ph_rm.add_argument("--reload", action="store_true")
+    ph_rm.add_argument("--json", action="store_true", dest="as_json")
+
+    ph_tun = hsub.add_parser("tunnel-config", help="Generate reverse SSH tunnel config.")
+    ph_tun.add_argument("host_id")
+    ph_tun.add_argument("--primary", required=True, help="Primary server SSH alias.")
+    ph_tun.add_argument("--port", type=int, default=2222)
+    ph_tun.add_argument("--platform", choices=("linux", "macos", "wsl"), default="linux")
 
     p_init = sub.add_parser(
         "init",
@@ -176,6 +190,33 @@ def _cmd_setup_systemd(args: argparse.Namespace) -> int:
         "  systemctl --user daemon-reload\n"
         "  systemctl --user enable --now agy-tg.service\n"
         f"  loginctl enable-linger {user}\n"
+    )
+    return 0
+
+
+def _cmd_setup_service(args: argparse.Namespace) -> int:
+    plat = args.platform
+    if plat == "auto":
+        plat = "launchd" if detect_platform() == "macos" else "systemd"
+    if plat == "systemd":
+        return _cmd_setup_systemd(args)
+    work_dir: Path = args.work_dir if args.work_dir is not None else Path.cwd()
+    plist_text = render_launchd_plist(work_dir)
+    if not args.install:
+        sys.stdout.write(plist_text)
+        return 0
+    target: Path = (
+        args.unit_path
+        if args.unit_path is not None
+        else Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(plist_text, encoding="utf-8")
+    sys.stdout.write(
+        f"Installed {target}\n"
+        "Next steps:\n"
+        f"  launchctl bootstrap gui/$(id -u) {target}\n"
+        f"  launchctl kickstart -k gui/$(id -u)/{LAUNCHD_LABEL}\n"
     )
     return 0
 
@@ -262,6 +303,10 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
         return 0 if report.ok else 1
     if args.command == "setup-systemd":
         return _cmd_setup_systemd(args)
+    if args.command == "setup-service":
+        return _cmd_setup_service(args)
+    if args.command == "host":
+        return asyncio.run(run_host_cli(args))
     if args.command == "init":
         ok, msg, target = run_init_wizard(
             env_path=args.env_path,
