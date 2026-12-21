@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation (EN / RU)
+    url: https://fornaxproject.github.io/agy-tg/
+    about: Read quick start, multi-host SSH, and Bubblewrap sandbox guides before opening an issue.
+  - name: Private Support & FAQ (Telegram, RU / EN)
+    url: https://t.me/a1go_support_bot?start=agy-tg
+    about: Self-service FAQ or private ticket bridge for redacted agy-tg doctor --json logs.
+  - name: Release Updates & Discussion
+    url: https://t.me/hardened_stack
+    about: Follow release announcements and engineering discussion across a1go.dev projects.
+  - name: Security Vulnerability Report
+    url: https://github.com/FornaxProject/agy-tg/security/advisories/new
+    about: Privately report sandbox bypasses, OAuth token exposure, or SSRF issues.
