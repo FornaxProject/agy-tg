@@ -6,7 +6,6 @@ from typing import Any
 
 from agy_tg import __version__
 from agy_tg.acp_types import ModelChoice
-from agy_tg.auth import ActorInfo
 from agy_tg.i18n import t
 from agy_tg.tg_kit.markup import CallbackCodec, InlineKeyboardBuilder, escape_html
 from agy_tg.ui_menus import (
@@ -28,18 +27,25 @@ def render_access_menu(
     users: list[UserRecord],
     *,
     guest_enabled: bool,
+    active_invites: int = 0,
     update_tag: str | None = None,
     locale: str = "en",
 ) -> tuple[str, dict[str, Any]]:
     """Build main Admin Access panel card."""
     guests = sum(1 for u in users if u.role == "guest")
-    pending = sum(1 for u in users if u.role == "pending")
     banned = sum(1 for u in users if u.role == "banned")
     mode_lbl = t("admin.mode_isolated" if guest_enabled else "admin.mode_basic", locale=locale)
     ver_lbl = escape_html(normalize_tag(__version__))
+    counts_line = t(
+        "admin.menu_counts",
+        locale=locale,
+        guests=guests,
+        banned=banned,
+        invites=active_invites,
+    )
     text = (
         f"{t('admin.menu_title', locale=locale)} · <code>{ver_lbl}</code>\n\n"
-        f"{t('admin.menu_counts', locale=locale, guests=guests, pending=pending, banned=banned)}\n"
+        f"{counts_line}\n"
         f"{t('admin.menu_guest_contour', locale=locale, mode=mode_lbl)}"
     )
     kb = InlineKeyboardBuilder()
@@ -49,6 +55,14 @@ def render_access_menu(
         ),
         styled_btn(t("admin.btn_users", locale=locale), CB_ADMIN.encode("list", 0)),
     )
+    if active_invites > 0:
+        kb.row(
+            styled_btn(
+                t("admin.btn_revoke_invites", locale=locale, count=active_invites),
+                CB_ADMIN.encode("inv_revoke"),
+                style="danger",
+            )
+        )
     upd_btn = (
         styled_btn(
             t("update.btn_panel_new", locale=locale, tag=update_tag),
@@ -60,37 +74,6 @@ def render_access_menu(
     )
     kb.row(styled_btn(t("admin.btn_oauth", locale=locale), CB_ADMIN.encode("auth")), upd_btn)
     kb.row(*back_row(locale=locale))
-    return text, kb.build()
-
-
-def render_knock_card(actor: ActorInfo, *, locale: str = "en") -> tuple[str, dict[str, Any]]:
-    """Build admin approval card sent when an unknown user requests access."""
-    uname = (
-        f"@{escape_html(actor.username)}"
-        if actor.username
-        else t("admin.no_username", locale=locale)
-    )
-    user_line = t(
-        "admin.knock_user", locale=locale, name=escape_html(actor.display_name), username=uname
-    )
-    text = (
-        f"{t('admin.knock_title', locale=locale)}\n\n"
-        f"{user_line}\n"
-        f"Telegram ID: <code>{actor.user_id}</code>"
-    )
-    kb = InlineKeyboardBuilder()
-    kb.row(
-        styled_btn(
-            t("admin.btn_approve", locale=locale),
-            CB_ADMIN.encode("appr", actor.user_id),
-            style="success",
-        ),
-        styled_btn(
-            t("admin.btn_ban", locale=locale),
-            CB_ADMIN.encode("ban", actor.user_id),
-            style="danger",
-        ),
-    )
     return text, kb.build()
 
 
@@ -203,13 +186,13 @@ def render_user_card(
     elif user.role == "pending":
         kb.row(
             styled_btn(
-                t("admin.btn_approve", locale=locale),
-                CB_ADMIN.encode("appr", user.user_id),
-                style="success",
-            ),
-            styled_btn(
                 t("admin.btn_ban", locale=locale),
                 CB_ADMIN.encode("ban", user.user_id),
+                style="danger",
+            ),
+            styled_btn(
+                t("admin.btn_delete_user", locale=locale),
+                CB_ADMIN.encode("del", user.user_id),
                 style="danger",
             ),
         )
@@ -217,7 +200,12 @@ def render_user_card(
         kb.row(
             styled_btn(
                 t("admin.btn_restore_guest", locale=locale), CB_ADMIN.encode("appr", user.user_id)
-            )
+            ),
+            styled_btn(
+                t("admin.btn_delete_user", locale=locale),
+                CB_ADMIN.encode("del", user.user_id),
+                style="danger",
+            ),
         )
     kb.row(styled_btn(t("admin.btn_back_list", locale=locale), CB_ADMIN.encode("list", 0)))
     return text, kb.build()

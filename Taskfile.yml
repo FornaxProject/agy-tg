@@ -16,17 +16,19 @@ tasks:
       - |
         uv run python -c '
         import pathlib
+        from agy_tg.commands import guest_commands, owner_commands
         from agy_tg.resources import open_bundled_profile
         for loc in ("en", "ru"):
             with open_bundled_profile(loc) as (profile, avatar):
                 assert profile.name, f"{loc} profile missing name"
-                assert profile.commands, f"{loc} profile missing commands"
+                assert profile.commands == (), f"{loc} profile must not expose default commands"
+                assert owner_commands(loc) and guest_commands(loc), f"{loc} scoped commands empty"
                 assert avatar is not None and avatar.is_file() and avatar.stat().st_size > 0
                 if loc == "en":
-                    en_name, en_cmds, en_size = profile.name, len(profile.commands), avatar.stat().st_size
+                    en_name, en_size = profile.name, avatar.stat().st_size
         unit = pathlib.Path("deploy/systemd/agy-tg.service").read_text("utf-8")
         assert "[Service]" in unit and "ExecStart=" in unit, "invalid systemd unit"
-        print(f"config ok: {en_name} ({en_cmds} commands, avatar {en_size}B)")
+        print(f"config ok: {en_name} (scoped owner={len(owner_commands())}/guest={len(guest_commands())}, avatar {en_size}B)")
         '
 
   ci:

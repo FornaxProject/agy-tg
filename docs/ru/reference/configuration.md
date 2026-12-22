@@ -19,6 +19,7 @@ description: Справочник всех переменных AGY_TG_*, заг
 | `AGY_TG_AGY_BIN` | `which agy` / `~/.local/bin/agy` | Путь к бинарю `agy` CLI владельца (автопоиск в `PATH` при наличии) |
 | `AGY_TG_DEFAULT_MODEL` | `gemini-4-neon` | Модель по умолчанию для владельца |
 | `AGY_TG_DEFAULT_EFFORT` | `high` | Уровень мышления (`low`, `medium`, `high`, `xhigh`, `max`) |
+| `AGY_TG_SYNC_BOT_PROFILE` | `true` | Синхронизировать имя, описание и аватар бота при старте (`false` сохраняет ручной профиль из `@BotFather`) |
 | `AGY_TG_PROXY` | не задан | Опциональный HTTP/SOCKS5 прокси для Telegram Bot API |
 
 ## Пул воркеров и квоты

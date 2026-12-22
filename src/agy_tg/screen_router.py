@@ -166,6 +166,7 @@ async def dispatch_command(
         screen = render_access_menu(
             ctrl.user_store.list_users(),
             guest_enabled=ctrl.cfg.guest_enabled,
+            active_invites=ctrl.auth.count_active_invites(),
             update_tag=ctrl.available_update_tag(),
             locale=loc,
         )

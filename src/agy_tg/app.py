@@ -12,7 +12,7 @@ import structlog
 
 from agy_tg.acp_client import AcpClient
 from agy_tg.auth import AuthManager, redact_sensitive_tokens
-from agy_tg.commands import sync_owner_commands
+from agy_tg.commands import clear_default_commands, sync_guest_commands, sync_owner_commands
 from agy_tg.config import Settings
 from agy_tg.handlers import BridgeController
 from agy_tg.i18n import normalize_locale, t
@@ -48,23 +48,38 @@ def _configure_logging() -> None:
     )
 
 
-async def _sync_identity(cfg: Settings, tg: TelegramClient, *, owner_id: int | None) -> None:
-    state_path = cfg.db_path.parent / "profile_state.json"
-    with open_bundled_profile(cfg.locale) as (profile, avatar_path):
-        report = await apply_bot_profile(
-            tg,
-            profile,
-            admin_chat_id=owner_id or 0,
-            avatar_path=avatar_path,
-            state_path=state_path,
+async def _sync_identity(
+    cfg: Settings, tg: TelegramClient, *, owner_id: int | None, user_store: UserStore
+) -> None:
+    if cfg.sync_bot_profile:
+        state_path = cfg.db_path.parent / "profile_state.json"
+        with open_bundled_profile(cfg.locale) as (profile, avatar_path):
+            report = await apply_bot_profile(
+                tg,
+                profile,
+                admin_chat_id=owner_id or 0,
+                avatar_path=avatar_path,
+                state_path=state_path,
+            )
+        log.info(
+            "bot_profile_synced",
+            changed=report.changed,
+            unchanged=report.unchanged,
+            failed=report.failed,
         )
-    log.info(
-        "bot_profile_synced",
-        changed=report.changed,
-        unchanged=report.unchanged,
-        failed=report.failed,
+    else:
+        log.info("bot_profile_sync_skipped")
+    await clear_default_commands(tg)
+    owner_rec = user_store.get_user(owner_id) if owner_id is not None else None
+    owner_loc = normalize_locale(
+        owner_rec.locale if owner_rec and owner_rec.locale else cfg.locale,
+        default=cfg.locale,
     )
-    await sync_owner_commands(tg, owner_id, locale=normalize_locale(cfg.locale))
+    await sync_owner_commands(tg, owner_id, locale=owner_loc)
+    for rec in user_store.list_users():
+        if rec.role == "guest":
+            guest_loc = normalize_locale(rec.locale or cfg.locale, default=cfg.locale)
+            await sync_guest_commands(tg, rec.user_id, locale=guest_loc)
 
 
 async def _quota_watchdog(
@@ -340,7 +355,7 @@ async def run() -> None:
             allowed_user_ids=frozenset({auth.owner_id} if auth.owner_id is not None else set()),
             admin_user_ids=frozenset({auth.owner_id} if auth.owner_id is not None else set()),
         )
-        await _sync_identity(cfg, tg, owner_id=auth.owner_id)
+        await _sync_identity(cfg, tg, owner_id=auth.owner_id, user_store=user_store)
         await acp.start()
         if (claim_link := auth.format_claim_link()) is not None:
             sys.stdout.write(f"[agy-tg] FIRST-RUN OWNER CLAIM (TTL 10m): {claim_link}\n")

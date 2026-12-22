@@ -16,6 +16,7 @@ from agy_tg.admin_ui import (
     render_users_list,
 )
 from agy_tg.blank_callbacks import show_screen
+from agy_tg.commands import sync_guest_commands
 from agy_tg.i18n import t
 from agy_tg.oauth_handlers import remote_oauth_statuses, start_remote_oauth_login
 from agy_tg.quota import QuotaRow
@@ -88,6 +89,7 @@ async def handle_admin_callback(
         text, kb = render_access_menu(
             ctrl.user_store.list_users(),
             guest_enabled=ctrl.cfg.guest_enabled,
+            active_invites=ctrl.auth.count_active_invites(),
             update_tag=ctrl.available_update_tag(),
             locale=loc,
         )
@@ -110,7 +112,31 @@ async def handle_admin_callback(
             t("admin.invite_card", locale=loc, link=escape_html(link)),
             thread_id=thread_id,
         )
+        if msg_id is not None:
+            text, kb = render_access_menu(
+                ctrl.user_store.list_users(),
+                guest_enabled=ctrl.cfg.guest_enabled,
+                active_invites=ctrl.auth.count_active_invites(),
+                update_tag=ctrl.available_update_tag(),
+                locale=loc,
+            )
+            await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
         await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_invite_created", locale=loc))
+        return
+
+    if action == "inv_revoke":
+        revoked = ctrl.auth.revoke_active_invites()
+        text, kb = render_access_menu(
+            ctrl.user_store.list_users(),
+            guest_enabled=ctrl.cfg.guest_enabled,
+            active_invites=ctrl.auth.count_active_invites(),
+            update_tag=ctrl.available_update_tag(),
+            locale=loc,
+        )
+        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        await ctrl.tg.answer_callback_query(
+            cb_id, text=t("admin.toast_invites_revoked", locale=loc, count=revoked)
+        )
         return
 
     if action == "list":
@@ -235,9 +261,17 @@ async def handle_admin_callback(
         return
 
     if action == "appr":
+        if not ctrl.cfg.guest_enabled:
+            await ctrl.tg.answer_callback_query(
+                cb_id,
+                text=t("admin.guest_disabled_invite_alert", locale=loc),
+                show_alert=True,
+            )
+            return
         if target.role != "owner":
             ctrl.user_store.set_role(target_uid, "guest", approved_by=actor_uid)
             guest_loc = ctrl.locale_for(target_uid)
+            await sync_guest_commands(ctrl.tg, target_uid, locale=guest_loc)
             with contextlib.suppress(TelegramApiError):
                 await send_topic_message(
                     ctrl.tg,
@@ -258,6 +292,20 @@ async def handle_admin_callback(
         await ctrl.revoke_user_access(target_uid)
         await _show_user_card(ctrl, chat_id, thread_id, msg_id, target_uid, locale=loc)
         await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_access_revoked", locale=loc))
+        return
+
+    if action == "del":
+        if target.role == "owner":
+            await ctrl.tg.answer_callback_query(
+                cb_id, text=t("admin.toast_cannot_ban_owner", locale=loc)
+            )
+            return
+        if target.role == "guest":
+            await ctrl.revoke_user_access(target_uid)
+        ctrl.user_store.delete_user(target_uid)
+        text, kb = render_users_list(ctrl.user_store.list_users(), page=0, locale=loc)
+        await show_screen(ctrl, chat_id, thread_id, msg_id, text, kb)
+        await ctrl.tg.answer_callback_query(cb_id, text=t("admin.toast_user_deleted", locale=loc))
         return
 
     if action == "m":

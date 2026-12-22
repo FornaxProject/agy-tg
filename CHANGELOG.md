@@ -2,6 +2,16 @@
 
 All notable changes to **`FornaxProject/agy-tg`** are documented in this file.
 
+## [1.6.4] - 2026-12-22
+
+### Security & Changed
+- **Strict Invite-Only RBAC & Silent Drop (`auth.py`, `auth_flow.py`, `admin_ui.py`):** removed the unauthenticated Knock Flow (`register_knock`, access-request owner notifications, and stranger replies). Unsolicited DMs — including bare `/start` and invalid/expired tokens — are now completely dropped with zero Telegram API replies, zero SQLite writes, and zero owner push notifications. `try_redeem_invite()` and guest restore (`appr`) now fail closed when `AGY_TG_GUEST_ENABLED=false`.
+- **Stealth Per-Role Slash Commands (`commands.py`, `app.py`, `bot_profile*.toml`):** removed global `default`-scope commands from bundled bot profiles and added `deleteMyCommands` on startup so unauthenticated users see an empty command menu. Guest slash commands are now scoped strictly per chat (`scope={"type": "chat", "chat_id": uid}`) on invite redemption, startup, and language switch, and cleared automatically on ban/revocation.
+
+### Added
+- **Active Invite Revocation & User Cleanup (`user_store.py`, `admin_ui.py`, `admin_callbacks.py`):** added an active-invites counter and one-tap **`🗑 Revoke invites`** button in `/access`, plus **`🗑 Delete record`** on banned and legacy pending user cards to clean up stale database rows.
+- **`AGY_TG_SYNC_BOT_PROFILE` Setting (`config.py`, `app.py`):** optional boolean flag (default `true`) allowing owners to disable startup bot name/description/avatar syncing and keep a custom minimal profile configured in `@BotFather`.
+
 ## [1.6.3] - 2026-12-20
 
 ### Changed

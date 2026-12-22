@@ -16,7 +16,7 @@ from agy_tg.blank_callbacks import (
     handle_unassigned_callback,
     show_screen,
 )
-from agy_tg.commands import sync_owner_commands
+from agy_tg.commands import sync_guest_commands, sync_owner_commands
 from agy_tg.host_callbacks import handle_host_callback
 from agy_tg.i18n import t
 from agy_tg.pinned_status import refresh_pinned_status, toggle_pinned_status
@@ -237,6 +237,8 @@ async def _handle_nav(
         if is_owner:
             await sync_owner_commands(ctrl.tg, uid, locale=new_loc)
             await refresh_pinned_status(ctrl, chat_id, thread_id)
+        else:
+            await sync_guest_commands(ctrl.tg, uid, locale=new_loc)
         await ctrl.tg.answer_callback_query(cb_id, text=t("common.lang_switched", locale=new_loc))
         return
 

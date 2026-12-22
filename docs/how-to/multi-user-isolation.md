@@ -49,3 +49,10 @@ When `bwrap` is installed, `agy-guest-ctl acp` launches `agy` inside a read-only
 ## 4. Per-User Sandboxed Shell Toggle
 
 In **`🔐 Access → Users → <Guest>`**, the administrator can toggle **Sandboxed Python/Vision Shell** live per guest. Even when enabled, `GuestPermissionGuard` enforces `BypassSandbox != true`, blocks secret/LAN/host paths, and restricts file access to the guest's workspace and current session's `brain/<session_id>/`.
+
+## 5. Invite-Only Access & Silent Drop
+
+Guest onboarding is strictly **invite-only**:
+- Generate a single-use SHA-256 hashed link (`TTL 24h`) in **`🔐 Access → ➕ Create invite`** (available only when `AGY_TG_GUEST_ENABLED=true`). Unused links can be invalidated at any time via **`🗑 Revoke invites`**.
+- Unsolicited messages and bare `/start` requests from unknown Telegram users are **silently dropped** — zero replies, zero database entries, and zero owner notifications.
+- Slash commands are cleared from the public `default` Telegram scope and assigned per-chat only to the owner and authorized guests (and removed automatically on revocation). Set `AGY_TG_SYNC_BOT_PROFILE=false` if you also want to keep a custom minimal profile configured in `@BotFather`.

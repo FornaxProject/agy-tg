@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from agy_tg.commands import guest_commands
 from agy_tg.quota import format_quota_html, parse_usage_tsv
 from agy_tg.render import md_to_tg_html, stop_keyboard
 from agy_tg.resources import open_bundled_profile
@@ -63,8 +64,10 @@ def test_md_to_tg_html_and_danger_stop_button() -> None:
 
 def test_bot_identity_profile_valid() -> None:
     with open_bundled_profile("en") as (profile, avatar_path):
-        assert profile.commands[0].command == "start"
+        assert profile.commands == ()
+        assert guest_commands("en")[0]["command"] == "start"
         assert avatar_path is not None and avatar_path.is_file()
     with open_bundled_profile("ru") as (profile_ru, avatar_ru):
-        assert profile_ru.commands[0].command == "start"
+        assert profile_ru.commands == ()
+        assert guest_commands("ru")[0]["command"] == "start"
         assert avatar_ru is not None and avatar_ru.is_file()

@@ -29,11 +29,30 @@ _OWNER_COMMAND_NAMES: tuple[str, ...] = (
 )
 
 
+_GUEST_COMMAND_NAMES: tuple[str, ...] = (
+    "start",
+    "chat",
+    "sessions",
+    "artifacts",
+    "quota",
+    "cancel",
+    "close",
+)
+
+
 def owner_commands(locale: str = "en") -> list[dict[str, str]]:
     """Build localized Telegram slash command list for the bot owner."""
     return [
         {"command": name, "description": t(f"commands.cmd_{name}", locale=locale)}
         for name in _OWNER_COMMAND_NAMES
+    ]
+
+
+def guest_commands(locale: str = "en") -> list[dict[str, str]]:
+    """Build localized Telegram slash command list for an authorized guest DM."""
+    return [
+        {"command": name, "description": t(f"commands.cmd_{name}", locale=locale)}
+        for name in _GUEST_COMMAND_NAMES
     ]
 
 
@@ -78,6 +97,37 @@ def label_cwd(projects_root: Path, cwd: str) -> str:
     if cwd.startswith(root_str + "/"):
         return cwd[len(root_str) + 1 :]
     return Path(cwd).name or cwd
+
+
+async def clear_default_commands(tg: TelegramClient) -> None:
+    """Clear public default-scope slash commands so unauthenticated users see an empty menu."""
+    with contextlib.suppress(TelegramApiError):
+        await tg.call_method("deleteMyCommands", {})
+
+
+async def sync_guest_commands(tg: TelegramClient, user_id: int, *, locale: str = "en") -> None:
+    """Register the guest slash menu strictly for a single authorized guest DM."""
+    if user_id <= 0:
+        return
+    with contextlib.suppress(TelegramApiError):
+        await tg.call_method(
+            "setMyCommands",
+            {
+                "commands": guest_commands(locale),
+                "scope": {"type": "chat", "chat_id": user_id},
+            },
+        )
+
+
+async def clear_user_commands(tg: TelegramClient, user_id: int) -> None:
+    """Remove per-chat slash menu for a revoked/banned user."""
+    if user_id <= 0:
+        return
+    with contextlib.suppress(TelegramApiError):
+        await tg.call_method(
+            "deleteMyCommands",
+            {"scope": {"type": "chat", "chat_id": user_id}},
+        )
 
 
 async def sync_owner_commands(

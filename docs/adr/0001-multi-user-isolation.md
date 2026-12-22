@@ -36,7 +36,7 @@ Live probes on Linux (`agy v1.5.26`, 2026-12-08) confirmed:
    - Per-user limits are enforced as shares of the account's 5-hour and weekly buckets (default `10%` 5h and `10%` weekly, `0%` = unlimited; access has no expiry date). Because guest turns run serially on a dedicated OAuth account, `agy usage --json` float64 deltas (`before - after`) are attributed per `(user_id, bucket_id)` and auto-reset whenever Google's `reset_time` advances.
 
 5. **In-Bot Access & OAuth Management (OSS-Ready):**
-   - Zero-config first-run `claim_<token>` bootstrap when `AGY_TG_OWNER_ID` is unset and no owner exists in SQLite; one-time SHA-256 hashed `inv_<token>` invites; rate-limited Knock Flow; instant ban with active-turn cancellation.
+   - Zero-config first-run `claim_<token>` bootstrap when `AGY_TG_OWNER_ID` is unset and no owner exists in SQLite; one-time SHA-256 hashed `inv_<token>` invites (with bulk revocation and fail-closed `guest_enabled` guard); strict silent drop for unsolicited DMs (amended 2026-12-22: Knock Flow removed to eliminate spam/oracle vectors and DB pollution; public `default` slash commands cleared in favor of per-chat owner/guest scopes); instant ban with active-turn cancellation.
    - In-bot `agy acp --login` for Admin and Guest profiles with immediate `deleteMessage` of the pasted code/URL and log secret redaction.
 
 ## Consequences

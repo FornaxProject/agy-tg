@@ -1,13 +1,15 @@
-"""Authentication flow helpers: claim, invite redemption, knock, revoke, and auth alerts."""
+"""Authentication flow helpers: owner claim, invite redemption, revoke, and auth alerts."""
 
 from __future__ import annotations
 
 import contextlib
 from typing import TYPE_CHECKING
 
-from agy_tg.admin_ui import render_auth_alert, render_knock_card
+import structlog
+
+from agy_tg.admin_ui import render_auth_alert
 from agy_tg.auth import ActorInfo
-from agy_tg.commands import sync_owner_commands
+from agy_tg.commands import clear_user_commands, sync_guest_commands, sync_owner_commands
 from agy_tg.i18n import t
 from agy_tg.render import send_topic_message
 from agy_tg.tg_kit.client import TelegramApiError
@@ -17,10 +19,13 @@ from agy_tg.ui_menus import guest_reply_keyboard, reply_keyboard
 if TYPE_CHECKING:
     from agy_tg.handlers import BridgeController
 
+log = structlog.get_logger(__name__)
+
 
 async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, text: str) -> None:
-    """Handle /start claim_, /start inv_, or access-knock requests from unauthorized DMs."""
+    """Handle /start claim_ or /start inv_ from unauthorized DMs; silently drop everything else."""
     if not text.startswith("/start"):
+        log.debug("unauthenticated_dm_ignored", user_id=actor.user_id)
         return
     loc = ctrl.locale_for(actor.user_id)
     parts = text.split(maxsplit=1)
@@ -39,10 +44,13 @@ async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, te
                 0,
                 ctrl.build_menu_screen(actor.chat_id, 0, user_id=actor.user_id),
             )
+        else:
+            log.debug("unauthenticated_claim_ignored", user_id=actor.user_id)
         return
     if arg.startswith("inv_"):
         redeemed = ctrl.auth.try_redeem_invite(actor, arg[len("inv_") :])
         if redeemed is not None:
+            await sync_guest_commands(ctrl.tg, actor.user_id, locale=loc)
             await send_topic_message(
                 ctrl.tg,
                 actor.chat_id,
@@ -67,26 +75,10 @@ async def handle_unauthenticated_dm(ctrl: BridgeController, actor: ActorInfo, te
                             user_id=actor.user_id,
                         ),
                     )
+        else:
+            log.debug("unauthenticated_invite_ignored", user_id=actor.user_id)
         return
-    should_notify, existing = ctrl.auth.register_knock(actor)
-    if existing is not None and existing.role == "banned":
-        return
-    if should_notify:
-        await send_topic_message(
-            ctrl.tg,
-            actor.chat_id,
-            t("auth.access_restricted", locale=loc),
-        )
-        if (oid := ctrl.auth.owner_id) is not None:
-            text_k, kb_k = render_knock_card(actor, locale=ctrl.locale_for(oid))
-            with contextlib.suppress(TelegramApiError):
-                await send_topic_message(ctrl.tg, oid, text_k, reply_markup=kb_k)
-    elif existing is not None and existing.role == "pending":
-        await send_topic_message(
-            ctrl.tg,
-            actor.chat_id,
-            t("auth.request_pending", locale=loc),
-        )
+    log.debug("unauthenticated_dm_ignored", user_id=actor.user_id)
 
 
 async def notify_auth_error(ctrl: BridgeController, profile: str) -> None:
@@ -121,3 +113,4 @@ async def revoke_user_access(ctrl: BridgeController, target_uid: int) -> None:
                 await ctrl.scheduler.close_guest_session(rec.session_id, owner_uid=target_uid)
             else:
                 await ctrl.worker_pool.close(rec.session_id)
+    await clear_user_commands(ctrl.tg, target_uid)

@@ -7,31 +7,3 @@ description = """🚀 Interactive Telegram bridge for Google Antigravity (agy ac
 • Zero-Trust multi-user guest sandbox (Linux user + Bubblewrap)
 • Photos, documents, artifacts, and local voice-to-text (faster-whisper)"""
 avatar = "agy-tg.jpg"
-
-[[commands]]
-command = "start"
-description = "Main menu"
-
-[[commands]]
-command = "chat"
-description = "Start a new chat"
-
-[[commands]]
-command = "sessions"
-description = "My sessions"
-
-[[commands]]
-command = "artifacts"
-description = "Session artifacts and files"
-
-[[commands]]
-command = "quota"
-description = "My remaining quota"
-
-[[commands]]
-command = "cancel"
-description = "Stop current reply"
-
-[[commands]]
-command = "close"
-description = "Close current chat"

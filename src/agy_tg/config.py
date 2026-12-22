@@ -78,4 +78,5 @@ class Settings(BaseSettings):
     update_repo: str = "FornaxProject/agy-tg"
     update_systemd_unit: str = "agy-tg.service"
     update_allow_self_apply: bool = True
+    sync_bot_profile: bool = True
     proxy: str | None = None

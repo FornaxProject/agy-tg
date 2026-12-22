@@ -258,6 +258,33 @@ class UserStore:
             used_at=str(row[4]) if row[4] is not None else None,
         )
 
+    def count_active_invites(self, *, now: datetime | None = None) -> int:
+        """Return count of unused, unexpired invite tokens."""
+        now_iso = (now or datetime.now(UTC)).isoformat()
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM invite_tokens WHERE used_by IS NULL AND expires_at > ?",
+            (now_iso,),
+        ).fetchone()
+        return int(str(row[0])) if row is not None else 0
+
+    def revoke_unused_invites(self, *, now: datetime | None = None) -> int:
+        """Delete all unused invite tokens and return how many active ones were revoked."""
+        active = self.count_active_invites(now=now)
+        self._conn.execute("DELETE FROM invite_tokens WHERE used_by IS NULL")
+        self._conn.commit()
+        return active
+
+    def delete_user(self, user_id: int) -> bool:
+        """Delete a non-owner user record (e.g., banned or legacy pending) and its quota rows."""
+        cur = self._conn.execute(
+            "DELETE FROM users WHERE user_id = ? AND role != 'owner'",
+            (user_id,),
+        )
+        if cur.rowcount == 1:
+            self._conn.execute("DELETE FROM user_quota_usage WHERE user_id = ?", (user_id,))
+        self._conn.commit()
+        return cur.rowcount == 1
+
     @staticmethod
     def _to_user(row: tuple[object, ...]) -> UserRecord:
         return UserRecord(

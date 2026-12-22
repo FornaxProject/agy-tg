@@ -1,4 +1,4 @@
-"""Stage 1 RBAC tests: first-run claim, invites, knock, ban, DM-only, anti-IDOR, hard models."""
+"""Stage 1 RBAC tests: first-run claim, invite-only silent drop, ban, DM-only, anti-IDOR, models."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from agy_tg.acp_client import AcpClient
 from agy_tg.acp_types import AcpSessionInfo, ModelChoice, PromptResult
 from agy_tg.admin_ui import CB_ADMIN
 from agy_tg.auth import AuthManager, redact_sensitive_tokens
+from agy_tg.commands import clear_default_commands, clear_user_commands, sync_guest_commands
 from agy_tg.config import Settings
 from agy_tg.handlers import BridgeController
 from agy_tg.store import SessionStore
@@ -74,7 +75,7 @@ class _FakeAcp(AcpClient):
 
 @asynccontextmanager
 async def _env(
-    tmp_path: Path, *, owner_id: int | None = 100
+    tmp_path: Path, *, owner_id: int | None = 100, guest_enabled: bool = True
 ) -> AsyncIterator[tuple[BridgeController, _FakeAcp, list[tuple[str, dict[str, Any]]]]]:
     cfg = Settings(
         bot_token=SecretStr("123:test"),
@@ -83,7 +84,7 @@ async def _env(
         db_path=tmp_path / "state.db",
         scratch_dir=tmp_path / "scratch",
         brain_root=tmp_path / "brain",
-        guest_enabled=True,
+        guest_enabled=guest_enabled,
         guest_data_root=tmp_path / "guest",
         status_edit_interval_sec=0.01,
     )
@@ -152,37 +153,101 @@ def _cb(uid: int, data: str) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_first_run_claim_invite_knock_and_ban_flow(tmp_path: Path) -> None:
+async def test_first_run_claim_invite_only_silent_drop_and_ban_flow(tmp_path: Path) -> None:
     async with _env(tmp_path, owner_id=None) as (ctrl, acp, calls):
         code = ctrl.auth.claim_code
         assert code is not None
         await ctrl.handle_update(_dm(100, f"/start claim_{code}"))
         assert ctrl.auth.is_owner(100)
-        await ctrl.handle_update(_dm(200, f"/start claim_{code}"))
-        assert not ctrl.auth.is_owner(200)
-
-        inv_tok = ctrl.auth.create_invite_link().split("inv_", 1)[1]
-        await ctrl.handle_update(_dm(200, f"/start inv_{inv_tok}"))
-        assert ctrl.auth.get_role(200) == "guest"
-        await ctrl.handle_update(_dm(300, f"/start inv_{inv_tok}"))
-        assert ctrl.auth.get_role(300) is None
 
         calls.clear()
-        await ctrl.handle_update(_dm(300, "/start"))
-        assert ctrl.auth.get_role(300) == "pending"
-        assert sum(1 for m, p in calls if m == "sendMessage" and p["chat_id"] == 100) == 1
-        await ctrl.handle_update(_dm(300, "/start"))
-        assert sum(1 for m, p in calls if m == "sendMessage" and p["chat_id"] == 100) == 1
+        await ctrl.handle_update(_dm(200, f"/start claim_{code}"))
+        assert not ctrl.auth.is_owner(200)
+        assert calls == []
 
-        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("appr", 300)))
-        assert ctrl.auth.get_role(300) == "guest"
-        await ctrl.open_chat_session(300, 0, announce=False, user_id=300)
-        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("ban", 300)))
-        assert ctrl.auth.get_role(300) == "banned"
+        inv_tok = ctrl.auth.create_invite_link().split("inv_", 1)[1]
+        assert ctrl.auth.count_active_invites() == 1
+        await ctrl.handle_update(_dm(200, f"/start inv_{inv_tok}"))
+        assert ctrl.auth.get_role(200) == "guest"
+        assert ctrl.auth.count_active_invites() == 0
+        assert any(
+            m == "setMyCommands" and p.get("scope") == {"type": "chat", "chat_id": 200}
+            for m, p in calls
+        )
+
+        # Used invite, bare /start, random text, and fake claim must all silently drop.
+        calls.clear()
+        for text in (f"/start inv_{inv_tok}", "/start", "hello bot", "/start claim_bad"):
+            await ctrl.handle_update(_dm(300, text))
+        assert ctrl.auth.get_role(300) is None
+        assert ctrl.user_store.get_user(300) is None
+        assert calls == []
+
+        # Revoking active invites invalidates unused links immediately.
+        rev_tok = ctrl.auth.create_invite_link().split("inv_", 1)[1]
+        assert ctrl.auth.count_active_invites() == 1
+        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("inv_revoke")))
+        assert ctrl.auth.count_active_invites() == 0
+        calls.clear()
+        await ctrl.handle_update(_dm(300, f"/start inv_{rev_tok}"))
+        assert ctrl.auth.get_role(300) is None
+        assert calls == []
+
+        # Banning closes active ACP session, clears per-user slash commands, and blocks new invites.
+        await ctrl.open_chat_session(200, 0, announce=False, user_id=200)
+        calls.clear()
+        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("ban", 200)))
+        assert ctrl.auth.get_role(200) == "banned"
         assert acp.closed == ["sid-1"]
+        assert any(
+            m == "deleteMyCommands" and p.get("scope") == {"type": "chat", "chat_id": 200}
+            for m, p in calls
+        )
         inv2 = ctrl.auth.create_invite_link().split("inv_", 1)[1]
-        await ctrl.handle_update(_dm(300, f"/start inv_{inv2}"))
+        calls.clear()
+        await ctrl.handle_update(_dm(200, f"/start inv_{inv2}"))
+        assert ctrl.auth.get_role(200) == "banned"
+        assert calls == []
+
+        # Owner can delete non-owner records (banned/legacy pending), but never the owner row.
+        ctrl.user_store.upsert_user(user_id=400, role="pending", display_name="Legacy")
+        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("del", 400)))
+        assert ctrl.user_store.get_user(400) is None
+        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("del", 100)))
+        assert ctrl.user_store.get_user(100) is not None
+
+
+@pytest.mark.asyncio
+async def test_invite_and_restore_fail_closed_when_guest_disabled(tmp_path: Path) -> None:
+    async with _env(tmp_path, owner_id=100, guest_enabled=False) as (ctrl, _acp, calls):
+        inv_tok = ctrl.auth.create_invite_link().split("inv_", 1)[1]
+        calls.clear()
+        await ctrl.handle_update(_dm(200, f"/start inv_{inv_tok}"))
+        assert ctrl.auth.get_role(200) is None
+        assert ctrl.user_store.get_user(200) is None
+        assert calls == []
+
+        ctrl.user_store.upsert_user(user_id=300, role="banned", display_name="OldGuest")
+        await ctrl.handle_update(_cb(100, CB_ADMIN.encode("appr", 300)))
         assert ctrl.auth.get_role(300) == "banned"
+        assert any(m == "answerCallbackQuery" and p.get("show_alert") is True for m, p in calls)
+
+
+@pytest.mark.asyncio
+async def test_stealth_commands_clear_default_and_scope_per_guest(tmp_path: Path) -> None:
+    async with _env(tmp_path, owner_id=100) as (ctrl, _acp, calls):
+        calls.clear()
+        await clear_default_commands(ctrl.tg)
+        await sync_guest_commands(ctrl.tg, 200, locale="ru")
+        await clear_user_commands(ctrl.tg, 200)
+        assert ("deleteMyCommands", {}) in calls
+        assert any(
+            m == "setMyCommands"
+            and p.get("scope") == {"type": "chat", "chat_id": 200}
+            and len(p.get("commands", [])) == 7
+            for m, p in calls
+        )
+        assert ("deleteMyCommands", {"scope": {"type": "chat", "chat_id": 200}}) in calls
 
 
 @pytest.mark.asyncio

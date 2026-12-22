@@ -19,6 +19,7 @@ All settings use the `AGY_TG_` prefix and are loaded from `~/.config/agy-tg/env`
 | `AGY_TG_AGY_BIN` | `which agy` / `~/.local/bin/agy` | Path to the owner's `agy` CLI binary (auto-detected from `PATH` when available) |
 | `AGY_TG_DEFAULT_MODEL` | `gemini-4-neon` | Default model for owner sessions |
 | `AGY_TG_DEFAULT_EFFORT` | `high` | Default reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`) |
+| `AGY_TG_SYNC_BOT_PROFILE` | `true` | Sync bundled bot name, description, and avatar on startup (`false` keeps custom `@BotFather` metadata) |
 | `AGY_TG_PROXY` | unset | Optional HTTP or SOCKS5 proxy URL for Telegram Bot API |
 
 ## Worker Pool & Quotas

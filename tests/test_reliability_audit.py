@@ -11,7 +11,7 @@ import pytest
 from pydantic import SecretStr
 
 from agy_tg.acp_client import AcpClient
-from agy_tg.admin_ui import render_knock_card
+from agy_tg.admin_ui import render_user_card
 from agy_tg.auth import ActorInfo, AuthManager
 from agy_tg.config import Settings
 from agy_tg.handlers import BridgeController
@@ -158,7 +158,7 @@ async def test_quota_fail_closed_baseline_guard_and_guest_summary_rows(tmp_path:
         store.close()
 
 
-def test_rbac_edge_cases_pickers_markdown_and_knock_escape(tmp_path: Path) -> None:
+def test_rbac_edge_cases_pickers_markdown_and_user_card_escape(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "state.db")
     user_store = UserStore(store.conn)
     try:
@@ -168,6 +168,7 @@ def test_rbac_edge_cases_pickers_markdown_and_knock_escape(tmp_path: Path) -> No
             owner_id=222,
             projects_root=tmp_path,
             db_path=tmp_path / "state.db",
+            guest_enabled=True,
         )
         auth = AuthManager(settings=cfg, store=store, user_store=user_store)
         assert auth.get_role(222) == "owner"
@@ -178,8 +179,17 @@ def test_rbac_edge_cases_pickers_markdown_and_knock_escape(tmp_path: Path) -> No
         owner_actor = ActorInfo(222, "adm", "Admin", 222, "private", 0)
         assert auth.try_redeem_invite(owner_actor, raw_inv) is None
         assert auth.get_role(222) == "owner"
-        guest_actor = ActorInfo(333, "g", "Guest", 333, "private", 0)
-        assert auth.try_redeem_invite(guest_actor, raw_inv) is not None
+        guest_actor = ActorInfo(333, "bad<script>", "User", 333, "private", 0)
+        redeemed = auth.try_redeem_invite(guest_actor, raw_inv)
+        assert redeemed is not None
+        card_txt, _ = render_user_card(
+            redeemed,
+            [],
+            "0%",
+            default_model=cfg.guest_default_model,
+            default_effort=cfg.guest_default_effort,
+        )
+        assert "<script>" not in card_txt and "&lt;script&gt;" in card_txt
     finally:
         store.close()
 
@@ -191,6 +201,3 @@ def test_rbac_edge_cases_pickers_markdown_and_knock_escape(tmp_path: Path) -> No
     assert "<pre><code>print(1)</code></pre>" in html_code
     html_overlap = md_to_tg_html("**a *b** c*")
     assert "<b>a *b</b>" in html_overlap and "<i>" not in html_overlap
-
-    knock_txt, _ = render_knock_card(ActorInfo(999, "bad<script>", "User", 999, "private", 0))
-    assert "<script>" not in knock_txt and "&lt;script&gt;" in knock_txt

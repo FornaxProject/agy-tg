@@ -7,31 +7,3 @@ description = """🚀 Интерактивный Telegram-мост для Google
 • Мультипользовательская изоляция гостей (Linux + Bubblewrap)
 • Фото, документы, артефакты и локальный голос (faster-whisper)"""
 avatar = "agy-tg.jpg"
-
-[[commands]]
-command = "start"
-description = "Главное меню"
-
-[[commands]]
-command = "chat"
-description = "Новый чат"
-
-[[commands]]
-command = "sessions"
-description = "Мои сессии"
-
-[[commands]]
-command = "artifacts"
-description = "Артефакты и файлы чата"
-
-[[commands]]
-command = "quota"
-description = "Мой остаток лимита"
-
-[[commands]]
-command = "cancel"
-description = "Остановить текущий ответ"
-
-[[commands]]
-command = "close"
-description = "Закрыть текущий чат"

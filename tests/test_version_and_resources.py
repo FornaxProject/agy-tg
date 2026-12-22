@@ -78,9 +78,11 @@ def test_resolve_version_prefers_non_zero_metadata(
 def test_bundled_profiles_en_and_ru() -> None:
     with open_bundled_profile("en") as (en_prof, en_avatar):
         assert en_prof.name
+        assert en_prof.commands == ()
         assert en_avatar is not None and en_avatar.name == "agy-tg.jpg" and en_avatar.is_file()
     with open_bundled_profile("ru") as (ru_prof, ru_avatar):
         assert ru_prof.name != en_prof.name
+        assert ru_prof.commands == ()
         assert ru_avatar is not None and ru_avatar.is_file()
     with open_bundled_profile("de") as (fallback_prof, _):
         assert fallback_prof.name == en_prof.name

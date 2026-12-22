@@ -1,4 +1,4 @@
-"""Fail-closed RBAC, first-run owner claim, one-time invites, knock flow, and log redaction."""
+"""Fail-closed invite-only RBAC, first-run owner claim, one-time invites, and log redaction."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def extract_actor(update: dict[str, Any]) -> ActorInfo | None:
 
 
 class AuthManager:
-    """Fail-closed RBAC manager with first-run claim, single-use invites, and knock flow."""
+    """Fail-closed invite-only RBAC manager with first-run claim and single-use invites."""
 
     def __init__(
         self,
@@ -205,9 +205,19 @@ class AuthManager:
         prefix = f"https://t.me/{self.bot_username}?start=" if self.bot_username else "/start "
         return f"{prefix}inv_{raw}"
 
+    def count_active_invites(self, *, now: datetime | None = None) -> int:
+        """Return number of currently active (unused, unexpired) invite links."""
+        return self.user_store.count_active_invites(now=now)
+
+    def revoke_active_invites(self, *, now: datetime | None = None) -> int:
+        """Revoke all unused invite links and return how many active ones were invalidated."""
+        return self.user_store.revoke_unused_invites(now=now)
+
     def try_redeem_invite(
         self, actor: ActorInfo, raw_token: str, *, now: datetime | None = None
     ) -> UserRecord | None:
+        if not self.cfg.guest_enabled:
+            return None
         existing = self.user_store.get_user(actor.user_id)
         if existing is not None and existing.role in ("banned", "owner", "guest"):
             return None
@@ -225,30 +235,3 @@ class AuthManager:
             limit_weekly_pct=self.cfg.guest_default_limit_weekly_pct,
             approved_by=self.owner_id,
         )
-
-    def register_knock(
-        self, actor: ActorInfo, *, now: datetime | None = None
-    ) -> tuple[bool, UserRecord | None]:
-        """Record an access request from an unknown user (rate-limited to 1 per 24h)."""
-        cur = now or datetime.now(UTC)
-        if (existing := self.user_store.get_user(actor.user_id)) is not None:
-            if existing.role in ("banned", "owner", "guest"):
-                return False, existing
-            if existing.last_knock_at:
-                try:
-                    if cur - datetime.fromisoformat(existing.last_knock_at) < timedelta(hours=24):
-                        return False, existing
-                except ValueError:
-                    pass
-        rec = self.user_store.upsert_user(
-            user_id=actor.user_id,
-            role="pending",
-            username=actor.username,
-            display_name=actor.display_name,
-            assigned_model=self.cfg.guest_default_model,
-            assigned_effort=self.cfg.guest_default_effort,
-            limit_5h_pct=self.cfg.guest_default_limit_5h_pct,
-            limit_weekly_pct=self.cfg.guest_default_limit_weekly_pct,
-            last_knock_at=cur.isoformat(),
-        )
-        return True, rec
